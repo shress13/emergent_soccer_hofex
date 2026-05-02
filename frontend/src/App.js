@@ -1,6 +1,7 @@
 import "@/App.css";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import Home from "./pages/Home";
+import MatchView from "./pages/MatchView";
 import { Toaster } from "sonner";
 
 function App() {
@@ -9,6 +10,7 @@ function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/" element={<Home />} />
+          <Route path="/match/:id" element={<MatchView />} />
         </Routes>
       </BrowserRouter>
       <Toaster

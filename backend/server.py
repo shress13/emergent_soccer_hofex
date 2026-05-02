@@ -71,6 +71,27 @@ def first_name(full_name: str) -> str:
     return re.split(r"\s+", full_name.strip())[0].lower() if full_name else ""
 
 
+def _num(v):
+    if v is None or v == "":
+        return 0.0
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _normalize_player(item: dict) -> dict:
+    """Accept both canonical and alternate field names (center_back, wing_def, etc.)."""
+    return {
+        "name": (item.get("name") or "").strip(),
+        "centralDefense": _num(item.get("centralDefense", item.get("center_back"))),
+        "wingDefense": _num(item.get("wingDefense", item.get("wing_def"))),
+        "wingStriker": _num(item.get("wingStriker", item.get("wing_str"))),
+        "mid": _num(item.get("mid", item.get("midfielder"))),
+        "striker": _num(item.get("striker")),
+    }
+
+
 # ---------- PLAYER ENDPOINTS ----------
 @api_router.get("/")
 async def root():
@@ -89,10 +110,12 @@ async def import_players(file: UploadFile = File(...)):
         await db.players.delete_many({})
         players = []
         for item in data:
-            p = PlayerImport(**item)
-            player = Player(name=p.name, centralDefense=p.centralDefense or 0,
-                            wingDefense=p.wingDefense or 0, wingStriker=p.wingStriker or 0,
-                            striker=p.striker or 0, mid=p.mid or 0)
+            if not isinstance(item, dict):
+                continue
+            norm = _normalize_player(item)
+            if not norm["name"]:
+                continue
+            player = Player(**norm)
             players.append(player.model_dump())
         if players:
             await db.players.insert_many([p.copy() for p in players])
@@ -160,16 +183,24 @@ async def extract_names(files: List[UploadFile] = File(...)):
             api_key=EMERGENT_LLM_KEY,
             session_id=f"viber-extract-{uuid.uuid4()}",
             system_message=(
-                "You are an expert at extracting participant names from chat app screenshots "
-                "(Viber group chat). Return ONLY a JSON array of distinct names you can see as chat "
-                "senders/participants. Ignore system messages, dates, and message content. "
-                "Return just the names as they appear, e.g. [\"John Doe\", \"Marko P.\"]. "
-                "No extra commentary, no markdown."
+                "You are an expert at extracting participant/sender names from chat app "
+                "screenshots (Viber group chat). Rules:\n"
+                "1. Return ONLY a JSON array of distinct names of participants/senders.\n"
+                "2. Ignore system messages, timestamps, and message body text.\n"
+                "3. Viber uses 'You (Firstname Lastname)' or 'you (Name)' for the viewer's own "
+                "messages — when you see this, extract ONLY the name inside the parentheses "
+                "(not the literal word 'You').\n"
+                "4. Include first name AND last name whenever visible.\n"
+                "5. Output example: [\"John Doe\", \"Marko P.\"] — no markdown, no commentary."
             ),
         ).with_model("gemini", "gemini-3-flash-preview")
 
         msg = UserMessage(
-            text="Extract all unique participant/sender names visible in these Viber screenshots. Return only a JSON array of names.",
+            text=(
+                "Extract all unique participant/sender names visible in these Viber screenshots. "
+                "If a line starts with 'You' or 'you (' take the name inside the parentheses. "
+                "Return only a JSON array of names (first and last name if visible)."
+            ),
             file_contents=file_contents,
         )
         response = await chat.send_message(msg)
@@ -187,7 +218,14 @@ async def extract_names(files: List[UploadFile] = File(...)):
             # fallback: split lines
             names = [ln.strip(" -•\t\"',") for ln in text.splitlines() if ln.strip()]
 
-        # dedupe case-insensitive by first name display
+        # Normalize 'you (Name)' patterns → just the Name inside parens
+        def clean(n: str) -> str:
+            m = re.match(r"^\s*you\s*\(\s*(.+?)\s*\)\s*$", n, flags=re.IGNORECASE)
+            return m.group(1).strip() if m else n.strip()
+
+        names = [clean(n) for n in names if clean(n)]
+
+        # dedupe case-insensitive
         seen = set()
         dedup = []
         for n in names:
@@ -203,18 +241,38 @@ async def extract_names(files: List[UploadFile] = File(...)):
             except Exception:
                 pass
 
-    # Match against DB
+    # Match against DB: match on first name; if multiple candidates, disambiguate by last name
     db_players = await db.players.find({}, {"_id": 0}).to_list(1000)
+
+    def last_name(full: str) -> str:
+        parts = re.split(r"\s+", (full or "").strip())
+        return parts[-1].lower() if len(parts) >= 2 else ""
+
     matched = []
     unmatched = []
-    matched_fns = set()
+    taken_ids = set()
     for extracted in all_names:
-        fn = first_name(extracted)
-        match = next((p for p in db_players if first_name(p["name"]) == fn), None)
-        if match and match["id"] not in matched_fns:
-            matched.append({"extracted": extracted, "player": match})
-            matched_fns.add(match["id"])
-        elif not match:
+        ext_first = first_name(extracted)
+        ext_last = last_name(extracted)
+        candidates = [p for p in db_players if first_name(p["name"]) == ext_first and p["id"] not in taken_ids]
+        chosen = None
+        if len(candidates) == 1:
+            chosen = candidates[0]
+        elif len(candidates) > 1:
+            # disambiguate by last-name exact match first, then prefix match
+            if ext_last:
+                exact = [c for c in candidates if last_name(c["name"]) == ext_last]
+                if exact:
+                    chosen = exact[0]
+                else:
+                    prefix = [c for c in candidates if last_name(c["name"]).startswith(ext_last)]
+                    if prefix:
+                        chosen = prefix[0]
+            # if still ambiguous, skip (don't auto-pick to avoid wrong match)
+        if chosen:
+            matched.append({"extracted": extracted, "player": chosen})
+            taken_ids.add(chosen["id"])
+        else:
             unmatched.append(extracted)
 
     return {
@@ -225,81 +283,56 @@ async def extract_names(files: List[UploadFile] = File(...)):
 
 
 # ---------- TEAM GENERATION ----------
-def best_position_for(player: dict, needed: dict) -> Optional[str]:
-    """Return the position among those still needed (count>0) where the player rates highest."""
-    available = [p for p, c in needed.items() if c > 0]
-    if not available:
-        return None
-    return max(available, key=lambda pos: player.get(pos, 0))
-
-
 def generate_balanced_teams(attendees: List[dict], num_teams: int) -> List[dict]:
-    per_team = 7
-    needed_total = num_teams * per_team
-    if len(attendees) < needed_total:
+    """Divide ALL attendees into num_teams as evenly as possible, balanced by skill.
+    Skill per player = max rating across positions.
+    Uses snake-draft placement so top talent spreads across teams."""
+    if num_teams < 2:
+        raise HTTPException(status_code=400, detail="num_teams must be at least 2")
+    if len(attendees) < num_teams:
         raise HTTPException(
             status_code=400,
-            detail=f"Need {needed_total} players for {num_teams} teams; only {len(attendees)} attendees.",
+            detail=f"Need at least {num_teams} attendees to form {num_teams} teams.",
         )
 
-    # Each player's skill is their best rating across positions
     def skill(p):
         return max(p.get(pos, 0) for pos in POSITIONS)
 
-    # Take top N players needed if more attendees than slots
-    attendees_sorted = sorted(attendees, key=skill, reverse=True)
-    selected = attendees_sorted[:needed_total]
+    # Cap per team for even distribution (top teams may have +1 when not divisible)
+    max_per_team = (len(attendees) + num_teams - 1) // num_teams
+    sorted_att = sorted(attendees, key=skill, reverse=True)
 
     teams = []
     for i in range(num_teams):
         teams.append({
             "id": i + 1,
             "name": f"Team {i + 1}",
-            "slots": {pos: [] for pos in POSITIONS},
-            "needed": dict(FORMATION_7),
+            "members": [],
             "total_skill": 0.0,
+            "avg_skill": 0.0,
         })
 
-    # Greedy placement: highest skill first, place in team that needs their best position and has lowest total
-    for player in selected:
-        # rank positions by rating desc
-        pos_ranking = sorted(POSITIONS, key=lambda pos: player.get(pos, 0), reverse=True)
-        placed = False
-        for pos in pos_ranking:
-            candidate_teams = [t for t in teams if t["needed"][pos] > 0]
-            if not candidate_teams:
-                continue
-            # choose team with lowest current total skill (balance)
-            target = min(candidate_teams, key=lambda t: t["total_skill"])
-            target["slots"][pos].append(player)
-            target["needed"][pos] -= 1
-            target["total_skill"] += player.get(pos, 0)
-            placed = True
-            break
-        if not placed:
-            # fallback: put into any team still needing anyone at any position
-            for t in teams:
-                for pos in POSITIONS:
-                    if t["needed"][pos] > 0:
-                        t["slots"][pos].append(player)
-                        t["needed"][pos] -= 1
-                        t["total_skill"] += player.get(pos, 0)
-                        placed = True
-                        break
-                if placed:
-                    break
+    # Greedy: for each player (best first), assign to the team with lowest total_skill
+    # that still has room. Ties broken by fewest members.
+    for player in sorted_att:
+        candidates = [t for t in teams if len(t["members"]) < max_per_team]
+        if not candidates:
+            candidates = teams  # shouldn't happen given cap calculation
+        target = min(candidates, key=lambda t: (t["total_skill"], len(t["members"])))
+        target["members"].append(player)
+        target["total_skill"] += skill(player)
 
-    # Clean up "needed" field before returning
     for t in teams:
+        n = max(len(t["members"]), 1)
         t["total_skill"] = round(t["total_skill"], 2)
-        del t["needed"]
+        t["avg_skill"] = round(t["total_skill"] / n, 2)
     return teams
 
 
 @api_router.post("/teams/generate")
 async def generate_teams(req: GenerateTeamsRequest):
-    if req.num_teams not in (2, 4):
-        raise HTTPException(status_code=400, detail="num_teams must be 2 or 4")
+    if req.num_teams < 2:
+        raise HTTPException(status_code=400, detail="num_teams must be at least 2")
 
     all_players = await db.players.find({}, {"_id": 0}).to_list(2000)
     # attendees may include ids not in db (ad-hoc). We only support DB ids here; ad-hoc ids
@@ -320,11 +353,63 @@ class GenerateTeamsWithPlayersRequest(BaseModel):
 
 @api_router.post("/teams/generate-with-players")
 async def generate_teams_with_players(req: GenerateTeamsWithPlayersRequest):
-    if req.num_teams not in (2, 4):
-        raise HTTPException(status_code=400, detail="num_teams must be 2 or 4")
+    if req.num_teams < 2:
+        raise HTTPException(status_code=400, detail="num_teams must be at least 2")
     attendees = [p.model_dump() for p in req.attendees]
     teams = generate_balanced_teams(attendees, req.num_teams)
     return {"num_teams": req.num_teams, "teams": teams}
+
+
+# ---------- MATCHES (persistence + sharing) ----------
+class MatchCreate(BaseModel):
+    name: Optional[str] = None
+    teams: List[dict]
+    num_teams: int
+
+
+class Match(BaseModel):
+    id: str
+    name: str
+    teams: List[dict]
+    num_teams: int
+    created_at: str
+
+
+@api_router.post("/matches", response_model=Match)
+async def save_match(req: MatchCreate):
+    if req.num_teams < 2:
+        raise HTTPException(status_code=400, detail="num_teams must be at least 2")
+    match = Match(
+        id=str(uuid.uuid4())[:8],
+        name=(req.name or "").strip() or f"Match {datetime.now(timezone.utc).strftime('%b %d, %H:%M')}",
+        teams=req.teams,
+        num_teams=req.num_teams,
+        created_at=datetime.now(timezone.utc).isoformat(),
+    )
+    await db.matches.insert_one(match.model_dump())
+    return match
+
+
+@api_router.get("/matches", response_model=List[Match])
+async def list_matches():
+    docs = await db.matches.find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return docs
+
+
+@api_router.get("/matches/{match_id}", response_model=Match)
+async def get_match(match_id: str):
+    doc = await db.matches.find_one({"id": match_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Match not found")
+    return doc
+
+
+@api_router.delete("/matches/{match_id}")
+async def delete_match(match_id: str):
+    res = await db.matches.delete_one({"id": match_id})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Match not found")
+    return {"deleted": True}
 
 
 # Include router
