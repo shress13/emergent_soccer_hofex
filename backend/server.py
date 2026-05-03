@@ -113,21 +113,32 @@ def _normalize_position(raw) -> str:
 
 
 def _normalize_player(item: dict) -> dict:
-    """Accept current schema (name/seeding/position) and legacy per-position ratings."""
-    name = (item.get("name") or "").strip()
-    # Seeding may come as 'seeding', 'rating', or fallback to max of legacy fields
-    seeding = item.get("seeding", item.get("rating"))
+    """Accept current schema (name/seeding/position) and legacy per-position ratings.
+    Keys are matched case-insensitively (e.g. 'Name', 'NAME', 'name' all work)."""
+    # Build a case-insensitive lookup of the input dict
+    ci = {str(k).strip().lower(): v for k, v in item.items()}
+
+    name = (ci.get("name") or "").strip() if isinstance(ci.get("name"), str) else str(ci.get("name") or "").strip()
+
+    # Seeding may come as 'seeding', 'seed', 'rating'
+    seeding = ci.get("seeding")
+    if seeding is None or seeding == "":
+        seeding = ci.get("seed")
+    if seeding is None or seeding == "":
+        seeding = ci.get("rating")
     if seeding is None or seeding == "":
         legacy_vals = [
-            _num(item.get(k))
-            for k in ("centralDefense", "wingDefense", "wingStriker", "mid", "striker",
+            _num(ci.get(k))
+            for k in ("centraldefense", "wingdefense", "wingstriker", "mid", "striker",
                      "center_back", "wing_def", "wing_str", "midfielder")
         ]
         seeding = max(legacy_vals) if legacy_vals else 0
+
+    position_raw = ci.get("position") or ci.get("pos") or ""
     return {
         "name": name,
         "seeding": _num(seeding),
-        "position": _normalize_position(item.get("position") or item.get("pos")),
+        "position": _normalize_position(position_raw),
     }
 
 
