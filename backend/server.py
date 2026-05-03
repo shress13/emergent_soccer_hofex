@@ -32,38 +32,63 @@ api_router = APIRouter(prefix="/api")
 
 
 # ---------- MODELS ----------
+POSITIONS_CANONICAL = [
+    "Central Defense",
+    "Wing Defense",
+    "Defensive Mid",
+    "Attacking Mid",
+    "Striker",
+]
+
+
 class Player(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     name: str
-    centralDefense: float = 0
-    wingDefense: float = 0
-    wingStriker: float = 0
-    striker: float = 0
-    mid: float = 0
+    seeding: float = 0  # 1-5, higher = better
+    position: str = ""
 
 
 class PlayerImport(BaseModel):
     name: str
-    centralDefense: Optional[float] = 0
-    wingDefense: Optional[float] = 0
-    wingStriker: Optional[float] = 0
-    striker: Optional[float] = 0
-    mid: Optional[float] = 0
+    seeding: Optional[float] = 0
+    position: Optional[str] = ""
 
 
 class GenerateTeamsRequest(BaseModel):
     attendee_ids: List[str]
-    num_teams: int  # 2 or 4
+    num_teams: int
 
 
 # ---------- HELPERS ----------
-POSITIONS = ["centralDefense", "wingDefense", "wingStriker", "striker", "mid"]
-FORMATION_7 = {
-    "centralDefense": 1,
-    "wingDefense": 2,
-    "wingStriker": 2,
-    "mid": 1,
-    "striker": 1,
+POSITION_ALIASES = {
+    "central defense": "Central Defense",
+    "central defence": "Central Defense",
+    "centre back": "Central Defense",
+    "center back": "Central Defense",
+    "cb": "Central Defense",
+    "cd": "Central Defense",
+    "wing defense": "Wing Defense",
+    "wing defence": "Wing Defense",
+    "wing back": "Wing Defense",
+    "wd": "Wing Defense",
+    "wb": "Wing Defense",
+    "defensive mid": "Defensive Mid",
+    "defensive midfielder": "Defensive Mid",
+    "dmf": "Defensive Mid",
+    "dm": "Defensive Mid",
+    "cdm": "Defensive Mid",
+    "attacking mid": "Attacking Mid",
+    "attacking midfielder": "Attacking Mid",
+    "amf": "Attacking Mid",
+    "am": "Attacking Mid",
+    "cam": "Attacking Mid",
+    "mid": "Attacking Mid",
+    "midfielder": "Attacking Mid",
+    "striker": "Striker",
+    "forward": "Striker",
+    "st": "Striker",
+    "str": "Striker",
+    "fw": "Striker",
 }
 
 
@@ -80,15 +105,29 @@ def _num(v):
         return 0.0
 
 
+def _normalize_position(raw) -> str:
+    if not raw:
+        return ""
+    key = re.sub(r"\s+", " ", str(raw).strip().lower())
+    return POSITION_ALIASES.get(key, str(raw).strip())
+
+
 def _normalize_player(item: dict) -> dict:
-    """Accept both canonical and alternate field names (center_back, wing_def, etc.)."""
+    """Accept current schema (name/seeding/position) and legacy per-position ratings."""
+    name = (item.get("name") or "").strip()
+    # Seeding may come as 'seeding', 'rating', or fallback to max of legacy fields
+    seeding = item.get("seeding", item.get("rating"))
+    if seeding is None or seeding == "":
+        legacy_vals = [
+            _num(item.get(k))
+            for k in ("centralDefense", "wingDefense", "wingStriker", "mid", "striker",
+                     "center_back", "wing_def", "wing_str", "midfielder")
+        ]
+        seeding = max(legacy_vals) if legacy_vals else 0
     return {
-        "name": (item.get("name") or "").strip(),
-        "centralDefense": _num(item.get("centralDefense", item.get("center_back"))),
-        "wingDefense": _num(item.get("wingDefense", item.get("wing_def"))),
-        "wingStriker": _num(item.get("wingStriker", item.get("wing_str"))),
-        "mid": _num(item.get("mid", item.get("midfielder"))),
-        "striker": _num(item.get("striker")),
+        "name": name,
+        "seeding": _num(seeding),
+        "position": _normalize_position(item.get("position") or item.get("pos")),
     }
 
 
@@ -136,12 +175,9 @@ async def list_players():
 @api_router.post("/players", response_model=Player)
 async def add_player(p: PlayerImport):
     player = Player(
-        name=p.name,
-        centralDefense=p.centralDefense or 0,
-        wingDefense=p.wingDefense or 0,
-        wingStriker=p.wingStriker or 0,
-        striker=p.striker or 0,
-        mid=p.mid or 0,
+        name=p.name.strip(),
+        seeding=p.seeding or 0,
+        position=_normalize_position(p.position),
     )
     doc = player.model_dump()
     await db.players.insert_one(doc.copy())
@@ -283,10 +319,32 @@ async def extract_names(files: List[UploadFile] = File(...)):
 
 
 # ---------- TEAM GENERATION ----------
+def _slot_template(team_size: int) -> dict:
+    """Per-team formation slots. Baseline 7-a-side: 1 CD + 2 WD + 2 DMF + 1 AMF + 1 STR.
+    If team_size > 7 add extras alternately to Wing Defense then Defensive Mid.
+    If team_size < 7 leave as-is; smaller teams will simply not fill every slot."""
+    slots = {
+        "Central Defense": 1,
+        "Wing Defense": 2,
+        "Defensive Mid": 2,
+        "Attacking Mid": 1,
+        "Striker": 1,
+    }
+    extras = team_size - 7
+    toggle = ["Wing Defense", "Defensive Mid"]
+    i = 0
+    while extras > 0:
+        slots[toggle[i % 2]] += 1
+        extras -= 1
+        i += 1
+    return slots
+
+
 def generate_balanced_teams(attendees: List[dict], num_teams: int) -> List[dict]:
-    """Divide ALL attendees into num_teams as evenly as possible, balanced by skill.
-    Skill per player = max rating across positions.
-    Uses snake-draft placement so top talent spreads across teams."""
+    """Divide attendees into num_teams aiming for the per-team formation while
+    balancing total seeding across teams. Players whose position is missing or
+    unrecognised, or who can't fit a slot, are assigned to whichever team needs
+    more players and has the lowest current seeding total."""
     if num_teams < 2:
         raise HTTPException(status_code=400, detail="num_teams must be at least 2")
     if len(attendees) < num_teams:
@@ -295,12 +353,13 @@ def generate_balanced_teams(attendees: List[dict], num_teams: int) -> List[dict]
             detail=f"Need at least {num_teams} attendees to form {num_teams} teams.",
         )
 
-    def skill(p):
-        return max(p.get(pos, 0) for pos in POSITIONS)
+    def seed(p):
+        return float(p.get("seeding") or 0)
 
-    # Cap per team for even distribution (top teams may have +1 when not divisible)
-    max_per_team = (len(attendees) + num_teams - 1) // num_teams
-    sorted_att = sorted(attendees, key=skill, reverse=True)
+    # Even team sizes (extras distributed to first teams)
+    n = len(attendees)
+    base, extra = divmod(n, num_teams)
+    team_sizes = [base + (1 if i < extra else 0) for i in range(num_teams)]
 
     teams = []
     for i in range(num_teams):
@@ -310,22 +369,57 @@ def generate_balanced_teams(attendees: List[dict], num_teams: int) -> List[dict]
             "members": [],
             "total_skill": 0.0,
             "avg_skill": 0.0,
+            "_slots": _slot_template(team_sizes[i]),
+            "_filled": {pos: 0 for pos in POSITIONS_CANONICAL},
+            "_size": team_sizes[i],
         })
 
-    # Greedy: for each player (best first), assign to the team with lowest total_skill
-    # that still has room. Ties broken by fewest members.
-    for player in sorted_att:
-        candidates = [t for t in teams if len(t["members"]) < max_per_team]
+    # Bucket by position
+    buckets: dict = {pos: [] for pos in POSITIONS_CANONICAL}
+    other: list = []
+    for p in attendees:
+        pos = _normalize_position(p.get("position"))
+        if pos in buckets:
+            buckets[pos].append(p)
+        else:
+            other.append(p)
+
+    overflow: list = []
+
+    # Assign per position, top seed first to team with lowest total + room for that position
+    for pos_name in POSITIONS_CANONICAL:
+        group = sorted(buckets[pos_name], key=seed, reverse=True)
+        for player in group:
+            candidates = [
+                t for t in teams
+                if t["_filled"][pos_name] < t["_slots"][pos_name]
+                and len(t["members"]) < t["_size"]
+            ]
+            if not candidates:
+                overflow.append(player)
+                continue
+            target = min(candidates, key=lambda t: (t["total_skill"], len(t["members"])))
+            target["members"].append(player)
+            target["_filled"][pos_name] += 1
+            target["total_skill"] += seed(player)
+
+    # Place unknown-position + overflow players where there is still room, balancing skill
+    leftover = sorted(other + overflow, key=seed, reverse=True)
+    for player in leftover:
+        candidates = [t for t in teams if len(t["members"]) < t["_size"]]
         if not candidates:
-            candidates = teams  # shouldn't happen given cap calculation
+            candidates = teams
         target = min(candidates, key=lambda t: (t["total_skill"], len(t["members"])))
         target["members"].append(player)
-        target["total_skill"] += skill(player)
+        target["total_skill"] += seed(player)
 
+    # Finalize — strip private fields
     for t in teams:
-        n = max(len(t["members"]), 1)
+        nn = max(len(t["members"]), 1)
         t["total_skill"] = round(t["total_skill"], 2)
-        t["avg_skill"] = round(t["total_skill"] / n, 2)
+        t["avg_skill"] = round(t["total_skill"] / nn, 2)
+        for k in ("_slots", "_filled", "_size"):
+            t.pop(k, None)
     return teams
 
 

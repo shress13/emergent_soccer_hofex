@@ -3,6 +3,7 @@ import { useParams, Link } from "react-router-dom";
 import { TrendingUp, ArrowLeft, Trophy, Calendar, Share2 } from "lucide-react";
 import { api } from "../lib/api";
 import { toast } from "sonner";
+import { PositionBadge } from "../components/DatabaseTab";
 
 const accentColors = ["#CCFF00", "#14F195", "#FF3B30", "#8B5CF6", "#22D3EE", "#F472B6"];
 
@@ -139,12 +140,18 @@ function ReadOnlyTeamColumn({ team, idx }) {
             className="px-4 py-1 text-sm text-white hover:bg-white/5 flex items-center gap-2"
           >
             <span className="w-1 h-1 rounded-full" style={{ background: accent }} />
-            <span className="truncate">{p.name}</span>
+            <span className="truncate flex-1">{p.name}</span>
+            <PositionBadge position={p.position} />
+            {p.seeding !== undefined && (
+              <span className="text-[10px] uppercase tracking-widest text-[#A3A3A3] font-bold">
+                {Number(p.seeding || 0)}
+              </span>
+            )}
           </li>
         ))}
       </ul>
       <div className="px-4 py-2 border-t border-white/5 text-[10px] uppercase tracking-widest text-[#A3A3A3]">
-        {members.length} players · total {team.total_skill ?? 0}
+        {members.length} players · sum {team.total_skill ?? 0}
       </div>
     </div>
   );

@@ -4,6 +4,7 @@ import { api } from "../lib/api";
 import { toast } from "sonner";
 import { Link } from "react-router-dom";
 import { toPng } from "html-to-image";
+import { PositionBadge } from "./DatabaseTab";
 
 const accentColors = ["#CCFF00", "#14F195", "#FF3B30", "#8B5CF6", "#22D3EE", "#F472B6"];
 
@@ -196,10 +197,7 @@ export default function TacticalBoardTab({ attendees, teams, setTeams }) {
       src.members[srcIdx] = b;
       dst.members[dstIdx] = a;
       const recompute = (t) => {
-        const total = t.members.reduce(
-          (s, p) => s + Math.max(p.centralDefense || 0, p.wingDefense || 0, p.wingStriker || 0, p.mid || 0, p.striker || 0),
-          0
-        );
+        const total = t.members.reduce((s, p) => s + Number(p.seeding || 0), 0);
         t.total_skill = Math.round(total * 100) / 100;
         t.avg_skill = Math.round((total / Math.max(t.members.length, 1)) * 100) / 100;
       };
@@ -513,13 +511,17 @@ function TeamColumn({ team, idx, onSwap, onSelect, selected, dense }) {
               data-testid={`team-${team.id}-member-${i}`}
             >
               <span className="w-1 h-1 rounded-full" style={{ background: accent }} />
-              <span className="truncate">{p.name}</span>
+              <span className="truncate flex-1">{p.name}</span>
+              <PositionBadge position={p.position} />
+              <span className="text-[10px] uppercase tracking-widest text-[#A3A3A3] font-bold">
+                {Number(p.seeding || 0)}
+              </span>
             </li>
           );
         })}
       </ul>
       <div className="px-4 py-2 border-t border-white/5 text-[10px] uppercase tracking-widest text-[#A3A3A3]">
-        {team.members.length} players · total {team.total_skill}
+        {team.members.length} players · sum {team.total_skill}
       </div>
     </div>
   );

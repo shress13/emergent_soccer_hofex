@@ -9,6 +9,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../components/ui/select";
+import { POSITION_OPTIONS, PositionBadge, SeedingPill } from "./DatabaseTab";
 
 export default function AttendanceTab({ players, attendees, setAttendees }) {
   const fileRef = useRef(null);
@@ -20,11 +21,8 @@ export default function AttendanceTab({ players, attendees, setAttendees }) {
   const [adhocOpen, setAdhocOpen] = useState(false);
   const [adhoc, setAdhoc] = useState({
     name: "",
-    centralDefense: 5,
-    wingDefense: 5,
-    wingStriker: 5,
-    mid: 5,
-    striker: 5,
+    seeding: 3,
+    position: POSITION_OPTIONS[0],
   });
 
   const handleFiles = async (e) => {
@@ -75,14 +73,11 @@ export default function AttendanceTab({ players, attendees, setAttendees }) {
     const player = {
       id: `adhoc-${Date.now()}`,
       name: adhoc.name.trim(),
-      centralDefense: Number(adhoc.centralDefense),
-      wingDefense: Number(adhoc.wingDefense),
-      wingStriker: Number(adhoc.wingStriker),
-      mid: Number(adhoc.mid),
-      striker: Number(adhoc.striker),
+      seeding: Number(adhoc.seeding) || 0,
+      position: adhoc.position || "",
     };
     setAttendees([...attendees, player]);
-    setAdhoc({ name: "", centralDefense: 5, wingDefense: 5, wingStriker: 5, mid: 5, striker: 5 });
+    setAdhoc({ name: "", seeding: 3, position: POSITION_OPTIONS[0] });
     setAdhocOpen(false);
     toast.success(`Added ${player.name}`);
   };
@@ -207,8 +202,8 @@ export default function AttendanceTab({ players, attendees, setAttendees }) {
 
         {adhocOpen && (
           <div className="mt-6 p-6 rounded-lg bg-black/60 border border-white/10" data-testid="adhoc-form">
-            <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
-              <div className="col-span-2 md:col-span-2">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <div className="md:col-span-2">
                 <div className="vt-label mb-1">Name</div>
                 <input
                   className="vt-input"
@@ -218,26 +213,33 @@ export default function AttendanceTab({ players, attendees, setAttendees }) {
                   data-testid="adhoc-name-input"
                 />
               </div>
-              {[
-                ["centralDefense", "CD"],
-                ["wingDefense", "WD"],
-                ["wingStriker", "WS"],
-                ["mid", "MID"],
-                ["striker", "STR"],
-              ].map(([key, label]) => (
-                <div key={key}>
-                  <div className="vt-label mb-1">{label}</div>
-                  <input
-                    type="number"
-                    min="0"
-                    max="10"
-                    className="vt-input"
-                    value={adhoc[key]}
-                    onChange={(e) => setAdhoc({ ...adhoc, [key]: e.target.value })}
-                    data-testid={`adhoc-${key}-input`}
-                  />
-                </div>
-              ))}
+              <div>
+                <div className="vt-label mb-1">Seeding (1–5)</div>
+                <input
+                  type="number"
+                  min="1"
+                  max="5"
+                  className="vt-input"
+                  value={adhoc.seeding}
+                  onChange={(e) => setAdhoc({ ...adhoc, seeding: e.target.value })}
+                  data-testid="adhoc-seeding-input"
+                />
+              </div>
+              <div>
+                <div className="vt-label mb-1">Position</div>
+                <select
+                  className="vt-input"
+                  value={adhoc.position}
+                  onChange={(e) => setAdhoc({ ...adhoc, position: e.target.value })}
+                  data-testid="adhoc-position-input"
+                >
+                  {POSITION_OPTIONS.map((p) => (
+                    <option key={p} value={p} className="bg-[#141414]">
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
             <div className="mt-4 flex justify-end">
               <button className="vt-btn-primary" onClick={addAdhoc} data-testid="adhoc-add-button">
