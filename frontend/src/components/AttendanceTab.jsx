@@ -1,28 +1,28 @@
-import { useRef, useState } from "react";
-import { Upload, UserPlus, X, ImagePlus, CheckCircle2, AlertCircle } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { Upload, UserPlus, X, ImagePlus, CheckCircle2, AlertCircle, Search } from "lucide-react";
 import { api } from "../lib/api";
 import { toast } from "sonner";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "../components/ui/select";
-import { POSITION_OPTIONS, PositionBadge, SeedingPill } from "./DatabaseTab";
+import { POSITIONS_META, PositionBadge, bestPosition } from "./DatabaseTab";
 
 export default function AttendanceTab({ players, attendees, setAttendees }) {
   const fileRef = useRef(null);
   const [uploading, setUploading] = useState(false);
   const [matchResult, setMatchResult] = useState(null);
-  const [selectedToAdd, setSelectedToAdd] = useState("");
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerQuery, setPickerQuery] = useState("");
+  const [picked, setPicked] = useState(() => new Set());
 
   // Ad-hoc player form
   const [adhocOpen, setAdhocOpen] = useState(false);
   const [adhoc, setAdhoc] = useState({
     name: "",
-    seeding: 3,
-    position: POSITION_OPTIONS[0],
+    centerBack: 5,
+    fullbackDefense: 5,
+    attackingMid: 5,
+    defensiveMid: 5,
+    striker: 5,
+    seed: 5,
+    stamina: 5,
   });
 
   const handleFiles = async (e) => {
@@ -53,16 +53,45 @@ export default function AttendanceTab({ players, attendees, setAttendees }) {
     }
   };
 
-  const addFromDropdown = () => {
-    if (!selectedToAdd) return;
-    const p = players.find((x) => x.id === selectedToAdd);
-    if (!p) return;
-    if (attendees.find((a) => a.id === p.id)) {
-      toast.message("Already an attendee");
-      return;
-    }
-    setAttendees([...attendees, p]);
-    setSelectedToAdd("");
+  // Multi-select roster picker
+  const availablePlayers = useMemo(() => {
+    const attendIds = new Set(attendees.map((a) => a.id));
+    return players.filter((p) => !attendIds.has(p.id));
+  }, [players, attendees]);
+
+  const filteredAvailable = useMemo(() => {
+    const q = pickerQuery.trim().toLowerCase();
+    if (!q) return availablePlayers;
+    return availablePlayers.filter((p) => p.name.toLowerCase().includes(q));
+  }, [availablePlayers, pickerQuery]);
+
+  const togglePick = (id) => {
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const selectAllVisible = () => {
+    setPicked((prev) => {
+      const next = new Set(prev);
+      filteredAvailable.forEach((p) => next.add(p.id));
+      return next;
+    });
+  };
+
+  const clearPicked = () => setPicked(new Set());
+
+  const addPickedToAttendees = () => {
+    if (picked.size === 0) return;
+    const toAdd = availablePlayers.filter((p) => picked.has(p.id));
+    setAttendees([...attendees, ...toAdd]);
+    toast.success(`Added ${toAdd.length} player${toAdd.length === 1 ? "" : "s"}`);
+    setPicked(new Set());
+    setPickerQuery("");
+    setPickerOpen(false);
   };
 
   const addAdhoc = () => {
@@ -73,11 +102,20 @@ export default function AttendanceTab({ players, attendees, setAttendees }) {
     const player = {
       id: `adhoc-${Date.now()}`,
       name: adhoc.name.trim(),
-      seeding: Number(adhoc.seeding) || 0,
-      position: adhoc.position || "",
+      centerBack: Number(adhoc.centerBack) || 0,
+      fullbackDefense: Number(adhoc.fullbackDefense) || 0,
+      attackingMid: Number(adhoc.attackingMid) || 0,
+      defensiveMid: Number(adhoc.defensiveMid) || 0,
+      striker: Number(adhoc.striker) || 0,
+      seed: Number(adhoc.seed) || 0,
+      stamina: Number(adhoc.stamina) || 0,
     };
     setAttendees([...attendees, player]);
-    setAdhoc({ name: "", seeding: 3, position: POSITION_OPTIONS[0] });
+    setAdhoc({
+      name: "",
+      centerBack: 5, fullbackDefense: 5, attackingMid: 5, defensiveMid: 5, striker: 5,
+      seed: 5, stamina: 5,
+    });
     setAdhocOpen(false);
     toast.success(`Added ${player.name}`);
   };
@@ -165,32 +203,22 @@ export default function AttendanceTab({ players, attendees, setAttendees }) {
         <div className="flex flex-col md:flex-row items-stretch md:items-end gap-4">
           <div className="flex-1">
             <div className="vt-label mb-2">Add from roster</div>
-            <Select value={selectedToAdd} onValueChange={setSelectedToAdd}>
-              <SelectTrigger
-                className="bg-black border border-white/10 text-white"
-                data-testid="add-from-roster-trigger"
-              >
-                <SelectValue placeholder="Select a player…" />
-              </SelectTrigger>
-              <SelectContent className="bg-[#141414] border-white/10 text-white">
-                {players
-                  .filter((p) => !attendees.find((a) => a.id === p.id))
-                  .map((p) => (
-                    <SelectItem key={p.id} value={p.id} className="focus:bg-white/10">
-                      {p.name}
-                    </SelectItem>
-                  ))}
-              </SelectContent>
-            </Select>
+            <button
+              type="button"
+              onClick={() => setPickerOpen((s) => !s)}
+              className="vt-input text-left flex items-center justify-between hover:border-white/30 transition-colors"
+              data-testid="add-from-roster-trigger"
+            >
+              <span className={availablePlayers.length === 0 ? "text-[#A3A3A3]" : "text-white"}>
+                {availablePlayers.length === 0
+                  ? "All roster players are attendees"
+                  : pickerOpen
+                  ? "Close picker"
+                  : `Pick from ${availablePlayers.length} roster players…`}
+              </span>
+              <UserPlus size={16} className="text-[#A3A3A3]" />
+            </button>
           </div>
-          <button
-            className="vt-btn-ghost flex items-center gap-2 justify-center"
-            onClick={addFromDropdown}
-            disabled={!selectedToAdd}
-            data-testid="add-from-roster-button"
-          >
-            <UserPlus size={16} /> Add to attendees
-          </button>
           <button
             className="vt-btn-ghost flex items-center gap-2 justify-center"
             onClick={() => setAdhocOpen((s) => !s)}
@@ -200,10 +228,101 @@ export default function AttendanceTab({ players, attendees, setAttendees }) {
           </button>
         </div>
 
+        {pickerOpen && availablePlayers.length > 0 && (
+          <div className="mt-6 p-4 rounded-lg bg-black/60 border border-white/10" data-testid="roster-picker">
+            <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3 mb-3">
+              <div className="flex-1 relative">
+                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#A3A3A3]" />
+                <input
+                  type="search"
+                  placeholder="Search by name…"
+                  value={pickerQuery}
+                  onChange={(e) => setPickerQuery(e.target.value)}
+                  className="vt-input pl-9"
+                  data-testid="picker-search-input"
+                />
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={selectAllVisible}
+                  className="text-[10px] uppercase tracking-widest text-[#A3A3A3] hover:text-white px-3 py-2 rounded border border-white/10 hover:border-white/30"
+                  data-testid="picker-select-all"
+                >
+                  Select all{filteredAvailable.length !== availablePlayers.length ? " visible" : ""}
+                </button>
+                <button
+                  type="button"
+                  onClick={clearPicked}
+                  disabled={picked.size === 0}
+                  className="text-[10px] uppercase tracking-widest text-[#A3A3A3] hover:text-white disabled:opacity-40 px-3 py-2 rounded border border-white/10 hover:border-white/30"
+                  data-testid="picker-clear"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+
+            <div className="border border-white/10 rounded-md max-h-72 overflow-auto" data-testid="picker-list">
+              {filteredAvailable.length === 0 ? (
+                <div className="p-6 text-center text-[#A3A3A3] text-sm">No matches</div>
+              ) : (
+                <ul className="divide-y divide-white/5">
+                  {filteredAvailable.map((p) => {
+                    const isPicked = picked.has(p.id);
+                    return (
+                      <li
+                        key={p.id}
+                        onClick={() => togglePick(p.id)}
+                        className={`px-4 py-2 flex items-center gap-3 cursor-pointer transition-colors ${
+                          isPicked ? "bg-[#CCFF00]/10" : "hover:bg-white/5"
+                        }`}
+                        data-testid={`picker-item-${p.id}`}
+                      >
+                        <span
+                          className={`w-4 h-4 rounded border flex items-center justify-center ${
+                            isPicked ? "bg-[#CCFF00] border-[#CCFF00]" : "border-white/30"
+                          }`}
+                          aria-hidden
+                        >
+                          {isPicked && (
+                            <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
+                              <path d="M2 6 L5 9 L10 3" stroke="#000" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                            </svg>
+                          )}
+                        </span>
+                        <span className="text-white flex-1 truncate text-sm">{p.name}</span>
+                        <PositionBadge position={bestPosition(p)} />
+                        <span className="text-[10px] uppercase tracking-widest text-[#A3A3A3]">
+                          seed <b className="text-white">{Number(p.seed || 0)}</b>
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+
+            <div className="mt-4 flex items-center justify-between">
+              <div className="text-xs uppercase tracking-widest text-[#A3A3A3]">
+                {picked.size} selected
+              </div>
+              <button
+                onClick={addPickedToAttendees}
+                disabled={picked.size === 0}
+                className="vt-btn-primary flex items-center gap-2"
+                data-testid="picker-add-button"
+              >
+                <UserPlus size={16} /> Add {picked.size > 0 ? `${picked.size} player${picked.size === 1 ? "" : "s"}` : "selected"}
+              </button>
+            </div>
+          </div>
+        )}
+
         {adhocOpen && (
           <div className="mt-6 p-6 rounded-lg bg-black/60 border border-white/10" data-testid="adhoc-form">
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-              <div className="md:col-span-2">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <div className="col-span-2 md:col-span-2">
                 <div className="vt-label mb-1">Name</div>
                 <input
                   className="vt-input"
@@ -213,32 +332,41 @@ export default function AttendanceTab({ players, attendees, setAttendees }) {
                   data-testid="adhoc-name-input"
                 />
               </div>
+              {POSITIONS_META.map((pos) => (
+                <div key={pos.key}>
+                  <div className="vt-label mb-1">{pos.short}</div>
+                  <input
+                    type="number"
+                    min="0"
+                    max="10"
+                    className="vt-input"
+                    value={adhoc[pos.key]}
+                    onChange={(e) => setAdhoc({ ...adhoc, [pos.key]: e.target.value })}
+                    data-testid={`adhoc-${pos.key}-input`}
+                  />
+                </div>
+              ))}
               <div>
-                <div className="vt-label mb-1">Seeding (1–5)</div>
+                <div className="vt-label mb-1">Seed</div>
                 <input
                   type="number"
-                  min="1"
-                  max="5"
+                  min="0"
                   className="vt-input"
-                  value={adhoc.seeding}
-                  onChange={(e) => setAdhoc({ ...adhoc, seeding: e.target.value })}
-                  data-testid="adhoc-seeding-input"
+                  value={adhoc.seed}
+                  onChange={(e) => setAdhoc({ ...adhoc, seed: e.target.value })}
+                  data-testid="adhoc-seed-input"
                 />
               </div>
               <div>
-                <div className="vt-label mb-1">Position</div>
-                <select
+                <div className="vt-label mb-1">Stamina</div>
+                <input
+                  type="number"
+                  min="0"
                   className="vt-input"
-                  value={adhoc.position}
-                  onChange={(e) => setAdhoc({ ...adhoc, position: e.target.value })}
-                  data-testid="adhoc-position-input"
-                >
-                  {POSITION_OPTIONS.map((p) => (
-                    <option key={p} value={p} className="bg-[#141414]">
-                      {p}
-                    </option>
-                  ))}
-                </select>
+                  value={adhoc.stamina}
+                  onChange={(e) => setAdhoc({ ...adhoc, stamina: e.target.value })}
+                  data-testid="adhoc-stamina-input"
+                />
               </div>
             </div>
             <div className="mt-4 flex justify-end">

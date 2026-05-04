@@ -3,7 +3,24 @@ import { useParams, Link } from "react-router-dom";
 import { TrendingUp, ArrowLeft, Trophy, Calendar, Share2 } from "lucide-react";
 import { api } from "../lib/api";
 import { toast } from "sonner";
-import { PositionBadge } from "../components/DatabaseTab";
+import { PositionBadge, bestPosition } from "../components/DatabaseTab";
+
+const POSITION_FIELD = {
+  "Center Back": "centerBack",
+  "Fullback Defense": "fullbackDefense",
+  "Defensive Mid": "defensiveMid",
+  "Attacking Mid": "attackingMid",
+  "Striker": "striker",
+};
+
+function compositeSkill(p, pos) {
+  const posName = pos || p.assignedPosition || (p.centerBack !== undefined ? bestPosition(p) : null);
+  if (posName && POSITION_FIELD[posName]) {
+    return Number(p[POSITION_FIELD[posName]] || 0) + Number(p.seed || 0) + Number(p.stamina || 0);
+  }
+  // Legacy saved match: had `seeding` field
+  return Number(p.seeding || 0);
+}
 
 const accentColors = ["#CCFF00", "#14F195", "#FF3B30", "#8B5CF6", "#22D3EE", "#F472B6"];
 
@@ -134,21 +151,22 @@ function ReadOnlyTeamColumn({ team, idx }) {
         </div>
       </div>
       <ul className="py-2">
-        {members.map((p, i) => (
-          <li
-            key={`${p.id || p.name}-${i}`}
-            className="px-4 py-1 text-sm text-white hover:bg-white/5 flex items-center gap-2"
-          >
-            <span className="w-1 h-1 rounded-full" style={{ background: accent }} />
-            <span className="truncate flex-1">{p.name}</span>
-            <PositionBadge position={p.position} />
-            {p.seeding !== undefined && (
+        {members.map((p, i) => {
+          const pos = p.assignedPosition || p.position || (p.centerBack !== undefined ? bestPosition(p) : null);
+          return (
+            <li
+              key={`${p.id || p.name}-${i}`}
+              className="px-4 py-1 text-sm text-white hover:bg-white/5 flex items-center gap-2"
+            >
+              <span className="w-1 h-1 rounded-full" style={{ background: accent }} />
+              <span className="truncate flex-1">{p.name}</span>
+              <PositionBadge position={pos} />
               <span className="text-[10px] uppercase tracking-widest text-[#A3A3A3] font-bold">
-                {Number(p.seeding || 0)}
+                {Math.round(compositeSkill(p) * 10) / 10}
               </span>
-            )}
-          </li>
-        ))}
+            </li>
+          );
+        })}
       </ul>
       <div className="px-4 py-2 border-t border-white/5 text-[10px] uppercase tracking-widest text-[#A3A3A3]">
         {members.length} players · sum {team.total_skill ?? 0}

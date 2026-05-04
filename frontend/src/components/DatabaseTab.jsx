@@ -4,29 +4,57 @@ import { api } from "../lib/api";
 import { toast } from "sonner";
 
 const SAMPLE = [
-  { name: "John Petrov", seeding: 5, position: "Attacking Mid" },
-  { name: "Marko Jovanovic", seeding: 4, position: "Central Defense" },
-  { name: "Ivan Horvat", seeding: 3, position: "Wing Defense" },
-  { name: "Stefan Novak", seeding: 5, position: "Striker" },
-  { name: "Luka Kovac", seeding: 3, position: "Defensive Mid" },
+  {
+    name: "John Petrov",
+    CenterBack: 4,
+    "Fullback Defense": 6,
+    "Attacking Mid": 9,
+    "Defensive Mid": 7,
+    Striker: 5,
+    Seed: 8,
+    Stamina: 7,
+  },
+  {
+    name: "Marko Jovanovic",
+    CenterBack: 9,
+    "Fullback Defense": 7,
+    "Attacking Mid": 3,
+    "Defensive Mid": 5,
+    Striker: 2,
+    Seed: 7,
+    Stamina: 9,
+  },
+  {
+    name: "Ivan Horvat",
+    CenterBack: 3,
+    "Fullback Defense": 8,
+    "Attacking Mid": 6,
+    "Defensive Mid": 5,
+    Striker: 4,
+    Seed: 6,
+    Stamina: 8,
+  },
 ];
 
-const POSITION_BADGE = {
-  "Central Defense": { short: "CD", color: "#14F195" },
-  "Wing Defense": { short: "WD", color: "#22D3EE" },
-  "Defensive Mid": { short: "DMF", color: "#8B5CF6" },
-  "Attacking Mid": { short: "AMF", color: "#F472B6" },
-  "Striker": { short: "STR", color: "#FF3B30" },
-};
+const POSITIONS = [
+  { key: "centerBack", label: "Center Back", short: "CB", color: "#14F195" },
+  { key: "fullbackDefense", label: "Fullback Defense", short: "FB", color: "#22D3EE" },
+  { key: "defensiveMid", label: "Defensive Mid", short: "DMF", color: "#8B5CF6" },
+  { key: "attackingMid", label: "Attacking Mid", short: "AMF", color: "#F472B6" },
+  { key: "striker", label: "Striker", short: "STR", color: "#FF3B30" },
+];
+
+const POSITION_BY_LABEL = Object.fromEntries(POSITIONS.map((p) => [p.label, p]));
 
 export function PositionBadge({ position }) {
-  const meta = POSITION_BADGE[position];
+  if (!position) return null;
+  const meta = POSITION_BY_LABEL[position];
   if (!meta) {
-    return position ? (
+    return (
       <span className="text-[10px] uppercase tracking-widest text-[#A3A3A3] bg-white/5 px-2 py-0.5 rounded">
         {position}
       </span>
-    ) : null;
+    );
   }
   return (
     <span
@@ -39,27 +67,37 @@ export function PositionBadge({ position }) {
   );
 }
 
-export function SeedingPill({ value }) {
+export function RatingPill({ value }) {
   const v = Number(value || 0);
   const color =
-    v >= 5 ? "bg-[#CCFF00] text-black" :
-    v >= 4 ? "bg-[#14F195]/20 text-[#14F195]" :
-    v >= 3 ? "bg-white/10 text-white" :
-    "bg-white/5 text-[#A3A3A3]";
+    v >= 9 ? "bg-[#CCFF00] text-black" :
+    v >= 7 ? "bg-[#14F195]/20 text-[#14F195]" :
+    v >= 5 ? "bg-white/10 text-white" :
+    v > 0 ? "bg-white/5 text-[#A3A3A3]" :
+    "bg-transparent text-white/30";
   return (
-    <span className={`inline-flex items-center justify-center min-w-[28px] h-7 px-2 text-xs font-bold rounded ${color}`}>
+    <span className={`inline-flex items-center justify-center min-w-[26px] h-6 px-1.5 text-xs font-bold rounded ${color}`}>
       {v || 0}
     </span>
   );
 }
 
-export const POSITION_OPTIONS = [
-  "Central Defense",
-  "Wing Defense",
-  "Defensive Mid",
-  "Attacking Mid",
-  "Striker",
-];
+// Derive best position label for a player (matches backend logic)
+export function bestPosition(p) {
+  let best = POSITIONS[0];
+  let max = -1;
+  for (const pos of POSITIONS) {
+    const v = Number(p[pos.key] || 0);
+    if (v > max) {
+      max = v;
+      best = pos;
+    }
+  }
+  return best.label;
+}
+
+export const POSITION_OPTIONS = POSITIONS.map((p) => p.label);
+export const POSITIONS_META = POSITIONS;
 
 export default function DatabaseTab({ players, reload }) {
   const fileRef = useRef(null);
@@ -115,8 +153,8 @@ export default function DatabaseTab({ players, reload }) {
               Import Roster
             </h2>
             <p className="text-[#A3A3A3] mt-2 max-w-xl">
-              Upload a JSON file with your full roster. Each player has a <b className="text-white">seeding</b> (1–5,
-              higher = better) and a <b className="text-white">position</b>.
+              Each player needs a <b className="text-white">name</b>, five <b className="text-white">position ratings</b> (1–10),
+              a <b className="text-white">Seed</b>, and <b className="text-white">Stamina</b>.
             </p>
           </div>
           <div className="flex flex-wrap gap-3">
@@ -148,12 +186,14 @@ export default function DatabaseTab({ players, reload }) {
 
         <pre className="mt-6 p-4 bg-black border border-white/10 rounded-md text-xs text-[#A3A3A3] overflow-auto">
 {`[
-  { "name": "John Petrov", "seeding": 5, "position": "Attacking Mid" },
-  { "name": "Marko Jovanovic", "seeding": 4, "position": "Central Defense" }
+  { "name": "John Petrov",
+    "CenterBack": 4, "Fullback Defense": 6,
+    "Attacking Mid": 9, "Defensive Mid": 7, "Striker": 5,
+    "Seed": 8, "Stamina": 7 }
 ]`}
         </pre>
         <div className="mt-3 text-[11px] uppercase tracking-widest text-[#A3A3A3]">
-          Valid positions: Central Defense · Wing Defense · Defensive Mid · Attacking Mid · Striker
+          Ratings 1–10 · Seed &amp; Stamina any positive scale
         </div>
       </div>
 
@@ -176,39 +216,52 @@ export default function DatabaseTab({ players, reload }) {
           <div className="overflow-x-auto">
             <table className="w-full text-sm" data-testid="roster-table">
               <thead>
-                <tr className="text-xs uppercase tracking-wider bg-black/50 text-white">
+                <tr className="text-[11px] uppercase tracking-wider bg-black/50 text-white">
                   <th className="text-left py-3 px-4">Name</th>
-                  <th className="text-center py-3 px-4">Seeding</th>
-                  <th className="text-left py-3 px-4">Position</th>
+                  <th className="text-left py-3 px-2">Best</th>
+                  {POSITIONS.map((p) => (
+                    <th key={p.key} className="text-center py-3 px-2" title={p.label}>
+                      {p.short}
+                    </th>
+                  ))}
+                  <th className="text-center py-3 px-2">Seed</th>
+                  <th className="text-center py-3 px-2">Stamina</th>
                   <th className="text-right py-3 px-4">Action</th>
                 </tr>
               </thead>
               <tbody>
-                {players.map((p) => (
-                  <tr
-                    key={p.id}
-                    className="border-b border-white/5 hover:bg-white/5 transition-colors"
-                    data-testid={`roster-row-${p.id}`}
-                  >
-                    <td className="py-3 px-4 text-white font-medium">{p.name}</td>
-                    <td className="text-center py-3 px-4">
-                      <SeedingPill value={p.seeding} />
-                    </td>
-                    <td className="py-3 px-4">
-                      <PositionBadge position={p.position} />
-                    </td>
-                    <td className="text-right py-3 px-4">
-                      <button
-                        onClick={() => deletePlayer(p.id)}
-                        className="text-[#FF3B30] hover:text-white transition-colors"
-                        data-testid={`delete-player-${p.id}`}
-                        aria-label="Remove player"
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {players.map((p) => {
+                  const best = bestPosition(p);
+                  return (
+                    <tr
+                      key={p.id}
+                      className="border-b border-white/5 hover:bg-white/5 transition-colors"
+                      data-testid={`roster-row-${p.id}`}
+                    >
+                      <td className="py-2.5 px-4 text-white font-medium">{p.name}</td>
+                      <td className="py-2.5 px-2">
+                        <PositionBadge position={best} />
+                      </td>
+                      {POSITIONS.map((pos) => (
+                        <td key={pos.key} className="text-center py-2.5 px-2">
+                          <RatingPill value={p[pos.key]} />
+                        </td>
+                      ))}
+                      <td className="text-center py-2.5 px-2 text-[#CCFF00] font-bold">{Number(p.seed || 0)}</td>
+                      <td className="text-center py-2.5 px-2 text-[#14F195] font-bold">{Number(p.stamina || 0)}</td>
+                      <td className="text-right py-2.5 px-4">
+                        <button
+                          onClick={() => deletePlayer(p.id)}
+                          className="text-[#FF3B30] hover:text-white transition-colors"
+                          data-testid={`delete-player-${p.id}`}
+                          aria-label="Remove player"
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
