@@ -82,6 +82,17 @@ export default function AttendanceTab({ players, attendees, setAttendees }) {
     });
   };
 
+  // Pick all visible players whose best position equals `posLabel`
+  const selectByPosition = (posLabel) => {
+    setPicked((prev) => {
+      const next = new Set(prev);
+      filteredAvailable.forEach((p) => {
+        if (bestPosition(p) === posLabel) next.add(p.id);
+      });
+      return next;
+    });
+  };
+
   const clearPicked = () => setPicked(new Set());
 
   const addPickedToAttendees = () => {
@@ -263,6 +274,35 @@ export default function AttendanceTab({ players, attendees, setAttendees }) {
               </div>
             </div>
 
+            {/* Quick-filter chips by best position */}
+            <div className="flex flex-wrap items-center gap-2 mb-3">
+              <span className="text-[10px] uppercase tracking-widest text-[#A3A3A3] mr-1">
+                Quick add by role:
+              </span>
+              {POSITIONS_META.map((pos) => {
+                const count = filteredAvailable.filter(
+                  (p) => bestPosition(p) === pos.label
+                ).length;
+                return (
+                  <button
+                    key={pos.key}
+                    type="button"
+                    disabled={count === 0}
+                    onClick={() => selectByPosition(pos.label)}
+                    className="text-[10px] uppercase tracking-widest font-bold px-3 py-1.5 rounded border disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                    style={{
+                      background: count > 0 ? `${pos.color}18` : "transparent",
+                      color: pos.color,
+                      borderColor: `${pos.color}55`,
+                    }}
+                    data-testid={`picker-add-${pos.key}`}
+                  >
+                    All {pos.short} <span className="opacity-70">({count})</span>
+                  </button>
+                );
+              })}
+            </div>
+
             <div className="border border-white/10 rounded-md max-h-72 overflow-auto" data-testid="picker-list">
               {filteredAvailable.length === 0 ? (
                 <div className="p-6 text-center text-[#A3A3A3] text-sm">No matches</div>
@@ -381,10 +421,26 @@ export default function AttendanceTab({ players, attendees, setAttendees }) {
       {/* Attendees list */}
       <div className="vt-card overflow-hidden">
         <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between">
-          <h3 className="font-heading text-xl font-bold uppercase tracking-tight">Attendees</h3>
-          <span className="text-xs uppercase tracking-widest text-[#A3A3A3]">
-            {attendees.length} ready
-          </span>
+          <div className="flex items-center gap-3">
+            <h3 className="font-heading text-xl font-bold uppercase tracking-tight">Attendees</h3>
+            <span className="text-xs uppercase tracking-widest text-[#A3A3A3]">
+              {attendees.length} ready
+            </span>
+          </div>
+          {attendees.length > 0 && (
+            <button
+              onClick={() => {
+                if (window.confirm(`Remove all ${attendees.length} attendees?`)) {
+                  setAttendees([]);
+                  toast.success("Attendees cleared");
+                }
+              }}
+              className="text-[10px] uppercase tracking-widest text-[#A3A3A3] hover:text-[#FF3B30] flex items-center gap-1.5 px-3 py-1.5 rounded border border-white/10 hover:border-[#FF3B30]/40 transition-colors"
+              data-testid="clear-attendees-button"
+            >
+              <X size={12} /> Clear all
+            </button>
+          )}
         </div>
         {attendees.length === 0 ? (
           <div className="p-10 text-center text-[#A3A3A3]" data-testid="attendees-empty">
