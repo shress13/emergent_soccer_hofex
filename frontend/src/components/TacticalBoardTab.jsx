@@ -16,6 +16,9 @@ export default function TacticalBoardTab({ attendees, teams, setTeams }) {
   const [savedMatches, setSavedMatches] = useState([]);
   const [lastSavedId, setLastSavedId] = useState(null);
   const [selected, setSelected] = useState(null); // {teamId, idx}
+  const [dragSrc, setDragSrc] = useState(null);
+  const [dragOver, setDragOver] = useState(null);
+  const dragRef = useRef({ active: false, startX: 0, startY: 0, src: null, pid: null });
   const shareRef = useRef(null);
 
   const canGenerate = attendees.length >= numTeams;
@@ -222,6 +225,62 @@ export default function TacticalBoardTab({ attendees, teams, setTeams }) {
     handleSwap(selected.teamId, selected.idx, teamId, idx);
   };
 
+  // Pointer-event handlers — work on both touch (Android Chrome) and mouse.
+  // Short press without movement → tap-to-select. Press + drag (>6px) → drag-to-swap.
+  const handlePointerDown = (e, teamId, idx) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    dragRef.current = {
+      active: false,
+      startX: e.clientX,
+      startY: e.clientY,
+      src: { teamId, idx },
+      pid: e.pointerId,
+    };
+  };
+
+  const handlePointerMove = (e) => {
+    const r = dragRef.current;
+    if (!r.src) return;
+    const dx = e.clientX - r.startX;
+    const dy = e.clientY - r.startY;
+    if (!r.active && Math.hypot(dx, dy) > 6) {
+      r.active = true;
+      setDragSrc(r.src);
+    }
+    if (r.active) {
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      const row = el && el.closest ? el.closest("[data-pid]") : null;
+      if (row && row.dataset.pid) {
+        try {
+          setDragOver(JSON.parse(row.dataset.pid));
+        } catch { /* ignore */ }
+      } else {
+        setDragOver(null);
+      }
+    }
+  };
+
+  const handlePointerUp = (e) => {
+    const r = dragRef.current;
+    try { e.currentTarget.releasePointerCapture(r.pid); } catch { /* ignore */ }
+    if (r.active && dragOver && r.src) {
+      handleSwap(r.src.teamId, r.src.idx, dragOver.teamId, dragOver.idx);
+    } else if (!r.active && r.src) {
+      handleSelect(r.src.teamId, r.src.idx);
+    }
+    dragRef.current = { active: false, startX: 0, startY: 0, src: null, pid: null };
+    setDragSrc(null);
+    setDragOver(null);
+  };
+
+  const pointerHandlers = {
+    onPointerDown: handlePointerDown,
+    onPointerMove: handlePointerMove,
+    onPointerUp: handlePointerUp,
+    onPointerCancel: handlePointerUp,
+  };
+
   return (
     <div className="space-y-6" data-testid="tactical-tab">
       <div className="vt-card p-6">
@@ -271,7 +330,7 @@ export default function TacticalBoardTab({ attendees, teams, setTeams }) {
           </div>
           {teams && (
             <div className="text-[#CCFF00] font-bold">
-              Tap two players to swap (or drag)
+              Drag a player onto another to swap (or just tap two)
               {selected && (
                 <button
                   onClick={() => setSelected(null)}
@@ -314,9 +373,11 @@ export default function TacticalBoardTab({ attendees, teams, setTeams }) {
                   key={t.id}
                   team={t}
                   idx={idx}
-                  onSwap={handleSwap}
                   onSelect={handleSelect}
                   selected={selected}
+                  dragSrc={dragSrc}
+                  dragOver={dragOver}
+                  pointerHandlers={pointerHandlers}
                   dense={teams.length >= 4}
                 />
               ))}
@@ -445,30 +506,8 @@ export default function TacticalBoardTab({ attendees, teams, setTeams }) {
   );
 }
 
-function TeamColumn({ team, idx, onSwap, onSelect, selected, dense }) {
+function TeamColumn({ team, idx, onSelect, selected, dragSrc, dragOver, pointerHandlers, dense }) {
   const accent = accentColors[idx % accentColors.length];
-
-  const onDragStart = (e, memberIdx) => {
-    e.dataTransfer.effectAllowed = "move";
-    e.dataTransfer.setData(
-      "application/json",
-      JSON.stringify({ teamId: team.id, idx: memberIdx })
-    );
-  };
-  const onDragOver = (e) => {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "move";
-  };
-  const onDrop = (e, memberIdx) => {
-    e.preventDefault();
-    try {
-      const src = JSON.parse(e.dataTransfer.getData("application/json"));
-      onSwap?.(src.teamId, src.idx, team.id, memberIdx);
-    } catch {
-      /* ignore */
-    }
-  };
-
   return (
     <div
       className="border-r border-white/10 last:border-r-0"
@@ -495,25 +534,36 @@ function TeamColumn({ team, idx, onSwap, onSelect, selected, dense }) {
       <ul className={dense ? "py-1" : "py-2"}>
         {team.members.map((p, i) => {
           const isSelected = selected && selected.teamId === team.id && selected.idx === i;
+          const isDragSrc = dragSrc && dragSrc.teamId === team.id && dragSrc.idx === i;
+          const isDragOver = dragOver && dragOver.teamId === team.id && dragOver.idx === i;
           return (
             <li
               key={`${p.id || p.name}-${i}`}
-              draggable
-              onDragStart={(e) => onDragStart(e, i)}
-              onDragOver={onDragOver}
-              onDrop={(e) => onDrop(e, i)}
-              onClick={() => onSelect?.(team.id, i)}
+              data-pid={JSON.stringify({ teamId: team.id, idx: i })}
+              onPointerDown={(e) => pointerHandlers.onPointerDown(e, team.id, i)}
+              onPointerMove={pointerHandlers.onPointerMove}
+              onPointerUp={pointerHandlers.onPointerUp}
+              onPointerCancel={pointerHandlers.onPointerCancel}
+              style={{ touchAction: "none", userSelect: "none" }}
               className={`px-4 ${
                 dense ? "py-0.5 text-[13px]" : "py-1 text-sm"
               } text-white cursor-pointer flex items-center gap-2 transition-colors ${
-                isSelected ? "bg-[#CCFF00]/20 ring-1 ring-inset ring-[#CCFF00]" : "hover:bg-white/5"
+                isDragSrc
+                  ? "opacity-40"
+                  : isDragOver
+                  ? "bg-[#CCFF00]/30 ring-1 ring-inset ring-[#CCFF00]"
+                  : isSelected
+                  ? "bg-[#CCFF00]/20 ring-1 ring-inset ring-[#CCFF00]"
+                  : "hover:bg-white/5"
               }`}
               data-testid={`team-${team.id}-member-${i}`}
             >
               <span className="w-1 h-1 rounded-full" style={{ background: accent }} />
-              <span className="truncate flex-1">{p.name}</span>
-              <PositionBadge position={p.position} />
-              <span className="text-[10px] uppercase tracking-widest text-[#A3A3A3] font-bold">
+              <span className="truncate flex-1 pointer-events-none">{p.name}</span>
+              <span className="pointer-events-none">
+                <PositionBadge position={p.position} />
+              </span>
+              <span className="text-[10px] uppercase tracking-widest text-[#A3A3A3] font-bold pointer-events-none">
                 {Number(p.seeding || 0)}
               </span>
             </li>
