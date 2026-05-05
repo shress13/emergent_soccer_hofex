@@ -161,9 +161,6 @@ function ReadOnlyTeamColumn({ team, idx }) {
               <span className="w-1 h-1 rounded-full" style={{ background: accent }} />
               <span className="truncate flex-1">{p.name}</span>
               <PositionBadge position={pos} />
-              <span className="text-[10px] uppercase tracking-widest text-[#A3A3A3] font-bold">
-                {Math.round(compositeSkill(p) * 10) / 10}
-              </span>
             </li>
           );
         })}

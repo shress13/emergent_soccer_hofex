@@ -577,9 +577,6 @@ function TeamColumn({ team, idx, onSelect, selected, dragSrc, dragOver, pointerH
               <span className="pointer-events-none">
                 <PositionBadge position={p.assignedPosition || bestPosition(p)} />
               </span>
-              <span className="text-[10px] uppercase tracking-widest text-[#A3A3A3] font-bold pointer-events-none">
-                {Math.round(compositeSkill(p) * 10) / 10}
-              </span>
             </li>
           );
         })}
