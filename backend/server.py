@@ -416,7 +416,8 @@ async def extract_names(files: List[UploadFile] = File(...)):
 def _slot_template(team_size: int) -> dict:
     """Per-team formation slots. Baseline 7-a-side:
     1 Center Back + 2 Fullback Defense + 2 Defensive Mid + 1 Attacking Mid + 1 Striker.
-    If team_size > 7 add extras alternately to Fullback Defense then Defensive Mid."""
+    If team_size > 7 add extras in this priority order:
+    first Attacking Mid, then Striker, then Fullback Defense (cycles)."""
     slots = {
         "Center Back": 1,
         "Fullback Defense": 2,
@@ -425,10 +426,10 @@ def _slot_template(team_size: int) -> dict:
         "Striker": 1,
     }
     extras = team_size - 7
-    toggle = ["Fullback Defense", "Defensive Mid"]
+    toggle = ["Attacking Mid", "Striker", "Fullback Defense"]
     i = 0
     while extras > 0:
-        slots[toggle[i % 2]] += 1
+        slots[toggle[i % 3]] += 1
         extras -= 1
         i += 1
     return slots
