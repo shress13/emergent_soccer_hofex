@@ -500,12 +500,15 @@ def generate_balanced_teams(attendees: List[dict], num_teams: int) -> List[dict]
             target["_filled"][pos_name] += 1
             target["total_skill"] += composite_skill(player_copy, pos_name)
 
-    # Place overflow players in whatever slot still has room (prefer their 2nd-best position)
+    # Place overflow players: keep them in their BEST-rated position whenever
+    # possible. Only try top-2 rated positions with strict slot caps; beyond
+    # that, ignore formation caps and keep them at their natural (best) position
+    # so a defender never gets pushed into a striker slot just to fill space.
     for player in overflow:
-        # rank positions for this player by rating desc
         pos_order = sorted(POSITIONS_CANONICAL, key=lambda pn: -float(player.get(POSITION_FIELD[pn], 0) or 0))
         placed = False
-        for pn in pos_order:
+        # Pass A: strict slot match, top-2 positions only
+        for pn in pos_order[:2]:
             candidates = [
                 t for t in teams
                 if t["_filled"][pn] < t["_slots"][pn]
@@ -521,17 +524,19 @@ def generate_balanced_teams(attendees: List[dict], num_teams: int) -> List[dict]
             target["total_skill"] += composite_skill(player_copy, pn)
             placed = True
             break
-        if not placed:
-            # no strict slot left anywhere — put in team with fewest members & lowest total
-            candidates = [t for t in teams if len(t["members"]) < t["_size"]]
-            if not candidates:
-                candidates = teams
-            target = min(candidates, key=lambda t: (t["total_skill"], len(t["members"])))
-            pn = pos_order[0] if pos_order else POSITIONS_CANONICAL[0]
-            player_copy = dict(player)
-            player_copy["assignedPosition"] = pn
-            target["members"].append(player_copy)
-            target["total_skill"] += composite_skill(player_copy, pn)
+        if placed:
+            continue
+        # Pass B: keep player at best-rated position, any team with roster room
+        best_pos = pos_order[0]
+        candidates = [t for t in teams if len(t["members"]) < t["_size"]]
+        if not candidates:
+            candidates = teams
+        target = min(candidates, key=lambda t: (t["total_skill"], len(t["members"])))
+        player_copy = dict(player)
+        player_copy["assignedPosition"] = best_pos
+        target["members"].append(player_copy)
+        target["_filled"][best_pos] = target["_filled"].get(best_pos, 0) + 1
+        target["total_skill"] += composite_skill(player_copy, best_pos)
 
     # Finalize — strip private fields
     for t in teams:
