@@ -436,8 +436,16 @@ def _slot_template(team_size: int) -> dict:
 
 
 def generate_balanced_teams(attendees: List[dict], num_teams: int) -> List[dict]:
-    """Divide attendees into num_teams aiming for the per-team formation while
-    balancing the total composite skill (positionRating + seed + stamina)."""
+    """Two-pass snake draft.
+    Pass 1: for each formation slot, snake-draft only NATURAL specialists at
+            that position (i.e. players whose best-rated position equals it),
+            ranked by their rating at that position. Snake direction alternates
+            every round to keep both teams fair.
+    Pass 2: fill any leftover slots with the next-best player for that position
+            from the remaining unassigned pool.
+    This prevents a natural Fullback from being pulled into an Attacking Mid
+    slot just because their AMF rating happens to be higher than some other
+    leftover candidate's."""
     if num_teams < 2:
         raise HTTPException(status_code=400, detail="num_teams must be at least 2")
     if len(attendees) < num_teams:
@@ -464,79 +472,127 @@ def generate_balanced_teams(attendees: List[dict], num_teams: int) -> List[dict]
             "_size": team_sizes[i],
         })
 
-    # Assign each player a provisional best-position; bucket by it
-    buckets: dict = {pos: [] for pos in POSITIONS_CANONICAL}
-    for p in attendees:
-        pos = best_position(p)
-        buckets[pos].append(p)
+    used: set = set()
 
-    # Sort each bucket by composite at that position (desc), tiebreak seed then stamina
-    def sort_key(p, pos):
+    def pick_key(p, pos):
         return (
             -float(p.get(POSITION_FIELD[pos], 0) or 0),
             -float(p.get("seed", 0) or 0),
             -float(p.get("stamina", 0) or 0),
         )
 
-    overflow: list = []
+    # Pre-bucket players by their natural (best-rated) position
+    natural_buckets = {pos: [] for pos in POSITIONS_CANONICAL}
+    for i, p in enumerate(attendees):
+        natural_buckets[best_position(p)].append(i)
 
-    # Highest-rated per position first → team with lowest total + room
-    for pos_name in POSITIONS_CANONICAL:
-        group = sorted(buckets[pos_name], key=lambda p, pn=pos_name: sort_key(p, pn))
-        for player in group:
-            candidates = [
+    # Process scarce positions first; FB last (most populated, most flexible)
+    POSITION_ORDER = [
+        "Center Back",
+        "Defensive Mid",
+        "Striker",
+        "Attacking Mid",
+        "Fullback Defense",
+    ]
+
+    def assign(team, idx, pos):
+        player = dict(attendees[idx])
+        player["assignedPosition"] = pos
+        team["members"].append(player)
+        team["_filled"][pos] += 1
+        team["total_skill"] += composite_skill(player, pos)
+        used.add(idx)
+
+    # ---------- PASS 1: naturals only, snake-draft per position ----------
+    direction = 1
+    for pos in POSITION_ORDER:
+        max_rounds = max(t["_slots"].get(pos, 0) for t in teams)
+        for round_idx in range(max_rounds):
+            teams_needing = [
                 t for t in teams
-                if t["_filled"][pos_name] < t["_slots"][pos_name]
+                if t["_slots"].get(pos, 0) > round_idx
                 and len(t["members"]) < t["_size"]
             ]
-            if not candidates:
-                overflow.append(player)
+            if not teams_needing:
                 continue
-            target = min(candidates, key=lambda t: (t["total_skill"], len(t["members"])))
-            # annotate assignment so frontend/MatchView can show it
-            player_copy = dict(player)
-            player_copy["assignedPosition"] = pos_name
-            target["members"].append(player_copy)
-            target["_filled"][pos_name] += 1
-            target["total_skill"] += composite_skill(player_copy, pos_name)
+            if direction == -1:
+                teams_needing = list(reversed(teams_needing))
+            naturals = sorted(
+                [i for i in natural_buckets[pos] if i not in used],
+                key=lambda i: pick_key(attendees[i], pos),
+            )
+            picks = naturals[: len(teams_needing)]
+            for team, idx in zip(teams_needing, picks):
+                assign(team, idx, pos)
+            direction *= -1
 
-    # Place overflow players: keep them in their BEST-rated position whenever
-    # possible. Only try top-2 rated positions with strict slot caps; beyond
-    # that, ignore formation caps and keep them at their natural (best) position
-    # so a defender never gets pushed into a striker slot just to fill space.
-    for player in overflow:
-        pos_order = sorted(POSITIONS_CANONICAL, key=lambda pn: -float(player.get(POSITION_FIELD[pn], 0) or 0))
-        placed = False
-        # Pass A: strict slot match, top-2 positions only
-        for pn in pos_order[:2]:
-            candidates = [
-                t for t in teams
-                if t["_filled"][pn] < t["_slots"][pn]
-                and len(t["members"]) < t["_size"]
-            ]
-            if not candidates:
+    # ---------- PASS 2: greedy bipartite — at each step, pick the (player,
+    # open-slot) pair with the highest fit-adjusted rating. Players for whom
+    # this position equals their max rating get a fit bonus, so a versatile
+    # defender (e.g. CB=FB=6) wins a tied-rating FB slot over a player whose
+    # FB is just a secondary skill. -------------------------------------
+    def fit_bonus(idx, pos):
+        p = attendees[idx]
+        max_rating = max(
+            float(p.get(POSITION_FIELD[pn], 0) or 0) for pn in POSITIONS_CANONICAL
+        )
+        my_rating = float(p.get(POSITION_FIELD[pos], 0) or 0)
+        if max_rating > 0 and my_rating == max_rating:
+            return 0.5  # this position IS one of their best-rated
+        if max_rating > 0 and my_rating >= max_rating - 1:
+            return 0.2  # very close to their best
+        return 0.0
+
+    def pair_key(idx, pos, team):
+        p = attendees[idx]
+        r = float(p.get(POSITION_FIELD[pos], 0) or 0) + fit_bonus(idx, pos)
+        return (
+            r,
+            float(p.get("seed", 0) or 0),
+            float(p.get("stamina", 0) or 0),
+            -team["total_skill"],
+        )
+
+    while True:
+        # Build the list of open slots
+        open_slots: list = []
+        for team in teams:
+            if len(team["members"]) >= team["_size"]:
                 continue
-            target = min(candidates, key=lambda t: (t["total_skill"], len(t["members"])))
-            player_copy = dict(player)
-            player_copy["assignedPosition"] = pn
-            target["members"].append(player_copy)
-            target["_filled"][pn] += 1
-            target["total_skill"] += composite_skill(player_copy, pn)
-            placed = True
+            for pos in POSITIONS_CANONICAL:
+                remaining = team["_slots"].get(pos, 0) - team["_filled"][pos]
+                for _ in range(max(0, remaining)):
+                    open_slots.append((team, pos))
+        unused_idxs = [i for i in range(len(attendees)) if i not in used]
+        if not open_slots or not unused_idxs:
             break
-        if placed:
-            continue
-        # Pass B: keep player at best-rated position, any team with roster room
-        best_pos = pos_order[0]
-        candidates = [t for t in teams if len(t["members"]) < t["_size"]]
-        if not candidates:
-            candidates = teams
+
+        best = None
+        best_key = (-1.0, -1.0, -1.0, float("-inf"))
+        for team, pos in open_slots:
+            for idx in unused_idxs:
+                key = pair_key(idx, pos, team)
+                if key > best_key:
+                    best_key = key
+                    best = (team, pos, idx)
+        if best is None:
+            break
+        team, pos, idx = best
+        assign(team, idx, pos)
+
+    # Any straggler players (only when attendee count > total slots) — assign
+    # to their best position with team-roster room (slot cap relaxed)
+    for idx in [i for i in range(len(attendees)) if i not in used]:
+        player = attendees[idx]
+        candidates = [t for t in teams if len(t["members"]) < t["_size"]] or teams
         target = min(candidates, key=lambda t: (t["total_skill"], len(t["members"])))
-        player_copy = dict(player)
-        player_copy["assignedPosition"] = best_pos
-        target["members"].append(player_copy)
+        best_pos = best_position(player)
+        pc = dict(player)
+        pc["assignedPosition"] = best_pos
+        target["members"].append(pc)
         target["_filled"][best_pos] = target["_filled"].get(best_pos, 0) + 1
-        target["total_skill"] += composite_skill(player_copy, best_pos)
+        target["total_skill"] += composite_skill(pc, best_pos)
+        used.add(idx)
 
     # Finalize — strip private fields
     for t in teams:
