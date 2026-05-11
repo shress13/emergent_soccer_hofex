@@ -26,6 +26,8 @@ export default function TacticalBoardTab({ attendees, teams, setTeams }) {
   const [selected, setSelected] = useState(null); // {teamId, idx}
   const [dragSrc, setDragSrc] = useState(null);
   const [dragOver, setDragOver] = useState(null);
+  const [variations, setVariations] = useState(null);
+  const [activeVariation, setActiveVariation] = useState(0);
   const dragRef = useRef({ active: false, startX: 0, startY: 0, src: null, pid: null });
   const shareRef = useRef(null);
 
@@ -51,14 +53,27 @@ export default function TacticalBoardTab({ attendees, teams, setTeams }) {
         attendees,
         num_teams: numTeams,
       });
-      setTeams(res.data.teams);
+      const vs = res.data.variations || (res.data.teams ? [{ label: "Variation 1", teams: res.data.teams, spread: 0 }] : []);
+      setVariations(vs);
+      setActiveVariation(0);
+      setTeams(vs[0]?.teams || res.data.teams);
       setLastSavedId(null);
-      toast.success(`Generated ${res.data.num_teams} balanced teams`);
+      toast.success(`Generated ${vs.length} balanced variation${vs.length === 1 ? "" : "s"}`);
     } catch (err) {
       toast.error(err.response?.data?.detail || "Generation failed");
     } finally {
       setLoading(false);
     }
+  };
+
+  // Pick a variation from the generated set
+  const pickVariation = (idx) => {
+    if (!variations || !variations[idx]) return;
+    setActiveVariation(idx);
+    // Deep-clone so subsequent swaps don't mutate the cached variations
+    setTeams(variations[idx].teams.map((t) => ({ ...t, members: t.members.map((m) => ({ ...m })) })));
+    setSelected(null);
+    setLastSavedId(null);
   };
 
   const saveMatch = async () => {
@@ -299,7 +314,8 @@ export default function TacticalBoardTab({ attendees, teams, setTeams }) {
               Generate Balanced Teams
             </h2>
             <p className="text-[#A3A3A3] mt-2 max-w-xl text-sm">
-              All attendees divided evenly across teams. Balanced by each player's best skill rating.
+              All attendees split evenly. Balanced by composite score (position value + stamina).
+              Three variations generated — pick the one you prefer.
             </p>
           </div>
           <div className="flex flex-wrap items-end gap-3">
@@ -358,6 +374,49 @@ export default function TacticalBoardTab({ attendees, teams, setTeams }) {
 
       {teams && (
         <>
+          {variations && variations.length > 1 && (
+            <div className="vt-card p-4" data-testid="variation-picker">
+              <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
+                <div>
+                  <div className="vt-label">Pick a variation</div>
+                  <div className="text-[11px] text-[#A3A3A3] mt-1">
+                    Same players, different team splits. Lower Δ = more balanced.
+                  </div>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {variations.map((v, i) => {
+                  const isActive = i === activeVariation;
+                  return (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => pickVariation(i)}
+                      className={`text-left px-4 py-3 rounded-md border transition-colors ${
+                        isActive
+                          ? "border-[#CCFF00] bg-[#CCFF00]/10"
+                          : "border-white/10 hover:border-white/30 hover:bg-white/5"
+                      }`}
+                      data-testid={`variation-${i}`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className={`font-heading uppercase tracking-tight font-bold ${isActive ? "text-[#CCFF00]" : "text-white"}`}>
+                          {v.label}
+                        </div>
+                        <div className="text-[10px] uppercase tracking-widest text-[#A3A3A3]">
+                          Δ <b className={isActive ? "text-[#CCFF00]" : "text-white"}>{v.spread}</b>
+                        </div>
+                      </div>
+                      <div className="text-[10px] uppercase tracking-widest text-[#A3A3A3] mt-1">
+                        {v.teams.map((t) => `T${t.id} ${t.avg_skill}`).join(" · ")}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div ref={shareRef} data-testid="share-card" className="vt-card overflow-hidden">
             <div className="px-5 py-3 border-b border-white/10 flex items-center justify-between bg-black/60">
               <div className="font-heading text-lg uppercase tracking-tight">
@@ -569,7 +628,7 @@ function TeamColumn({ team, idx, onSelect, selected, dragSrc, dragOver, pointerH
               <span className="w-1 h-1 rounded-full" style={{ background: accent }} />
               <span className="truncate flex-1 pointer-events-none">{p.name}</span>
               <span className="pointer-events-none">
-                <PositionBadge position={p.assignedPosition || bestPosition(p)} />
+                <PositionBadge position={p.assignedPosition || bestPosition(p)} variant="team" />
               </span>
             </li>
           );

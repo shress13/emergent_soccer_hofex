@@ -167,7 +167,7 @@ function ReadOnlyTeamColumn({ team, idx }) {
             >
               <span className="w-1 h-1 rounded-full" style={{ background: accent }} />
               <span className="truncate flex-1">{p.name}</span>
-              <PositionBadge position={pos} />
+              <PositionBadge position={pos} variant="team" />
             </li>
           );
         })}

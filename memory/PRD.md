@@ -65,6 +65,9 @@ Stored internally as: `{ id, name, pos1, val1, rank1, pos2, val2, rank2, stamina
 - [x] **NEW Feb 2026** — Migrated to `1st/2nd position choice/value/rank + stamina` schema
 - [x] **NEW Feb 2026** — Snake-draft uses 1st-choice → 2nd-choice fallback; overflow order CB→STR→DMF→FB→AMF
 - [x] **NEW Feb 2026** — Extracted team-balancer into `team_balancer.py` module
+- [x] **NEW Feb 2026** — Stamina factored into draft sort (composite val+stam weighted per variant)
+- [x] **NEW Feb 2026** — Three team variations generated each run (Balanced / Stamina First / Skill First); picker UI lets user choose; sorted by lowest skill-spread first
+- [x] **NEW Feb 2026** — Fullback Defense rendered as `WD` on team/lineup displays (DB/roster still shows `FB`)
 - [x] Mobile-friendly Pointer-Event drag-and-drop & tap-to-swap
 - [x] Match Save / Share / PNG export with native share sheet
 - [x] Position-aware Quick-add by 1st-choice role on attendance picker

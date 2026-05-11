@@ -17,7 +17,7 @@ from emergentintegrations.llm.chat import LlmChat, UserMessage, FileContentWithM
 
 from team_balancer import (
     POSITIONS_CANONICAL,
-    generate_balanced_teams,
+    generate_variations,
 )
 
 
@@ -410,8 +410,12 @@ async def generate_teams(req: GenerateTeamsRequest):
     if len(attendees) != len(req.attendee_ids):
         raise HTTPException(status_code=400, detail="Some attendee IDs not found in DB")
 
-    teams = generate_balanced_teams(attendees, req.num_teams)
-    return {"num_teams": req.num_teams, "teams": teams}
+    variations = generate_variations(attendees, req.num_teams)
+    return {
+        "num_teams": req.num_teams,
+        "teams": variations[0]["teams"] if variations else [],
+        "variations": variations,
+    }
 
 
 class GenerateTeamsWithPlayersRequest(BaseModel):
@@ -424,8 +428,12 @@ async def generate_teams_with_players(req: GenerateTeamsWithPlayersRequest):
     if req.num_teams < 2:
         raise HTTPException(status_code=400, detail="num_teams must be at least 2")
     attendees = [p.model_dump() for p in req.attendees]
-    teams = generate_balanced_teams(attendees, req.num_teams)
-    return {"num_teams": req.num_teams, "teams": teams}
+    variations = generate_variations(attendees, req.num_teams)
+    return {
+        "num_teams": req.num_teams,
+        "teams": variations[0]["teams"] if variations else [],
+        "variations": variations,
+    }
 
 
 # ---------- MATCHES (persistence + sharing) ----------

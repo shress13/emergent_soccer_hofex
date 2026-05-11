@@ -46,7 +46,7 @@ const POSITIONS = [
 
 const POSITION_BY_LABEL = Object.fromEntries(POSITIONS.map((p) => [p.label, p]));
 
-export function PositionBadge({ position }) {
+export function PositionBadge({ position, variant }) {
   if (!position) return null;
   const meta = POSITION_BY_LABEL[position];
   if (!meta) {
@@ -56,13 +56,15 @@ export function PositionBadge({ position }) {
       </span>
     );
   }
+  // On team lineups display Wing Defense (WD) instead of Fullback (FB)
+  const short = variant === "team" && meta.short === "FB" ? "WD" : meta.short;
   return (
     <span
       className="text-[10px] uppercase tracking-widest font-bold px-2 py-0.5 rounded"
       style={{ background: `${meta.color}22`, color: meta.color, border: `1px solid ${meta.color}55` }}
       title={position}
     >
-      {meta.short}
+      {short}
     </span>
   );
 }
