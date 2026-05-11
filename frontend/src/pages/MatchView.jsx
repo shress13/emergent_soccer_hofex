@@ -14,11 +14,18 @@ const POSITION_FIELD = {
 };
 
 function compositeSkill(p, pos) {
-  const posName = pos || p.assignedPosition || (p.centerBack !== undefined ? bestPosition(p) : null);
+  const posName = pos || p.assignedPosition || p.pos1 || "";
+  // New schema (pos1/val1, pos2/val2, stamina)
+  if (p.pos1 !== undefined || p.pos2 !== undefined) {
+    let val = 0;
+    if (posName && posName === p.pos1) val = Number(p.val1 || 0);
+    else if (posName && posName === p.pos2) val = Number(p.val2 || 0);
+    return val + Number(p.stamina || 0);
+  }
+  // Legacy saved-match support (old 5-rating + seed schema)
   if (posName && POSITION_FIELD[posName]) {
     return Number(p[POSITION_FIELD[posName]] || 0) + Number(p.seed || 0) + Number(p.stamina || 0);
   }
-  // Legacy saved match: had `seeding` field
   return Number(p.seeding || 0);
 }
 
@@ -152,7 +159,7 @@ function ReadOnlyTeamColumn({ team, idx }) {
       </div>
       <ul className="py-2">
         {members.map((p, i) => {
-          const pos = p.assignedPosition || p.position || (p.centerBack !== undefined ? bestPosition(p) : null);
+          const pos = p.assignedPosition || p.position || p.pos1 || (p.centerBack !== undefined ? bestPosition(p) : null);
           return (
             <li
               key={`${p.id || p.name}-${i}`}

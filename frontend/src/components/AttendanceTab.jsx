@@ -16,12 +16,12 @@ export default function AttendanceTab({ players, attendees, setAttendees }) {
   const [adhocOpen, setAdhocOpen] = useState(false);
   const [adhoc, setAdhoc] = useState({
     name: "",
-    centerBack: 5,
-    fullbackDefense: 5,
-    attackingMid: 5,
-    defensiveMid: 5,
-    striker: 5,
-    seed: 5,
+    pos1: "Attacking Mid",
+    val1: 5,
+    rank1: 3,
+    pos2: "",
+    val2: 0,
+    rank2: 0,
     stamina: 5,
   });
 
@@ -113,19 +113,20 @@ export default function AttendanceTab({ players, attendees, setAttendees }) {
     const player = {
       id: `adhoc-${Date.now()}`,
       name: adhoc.name.trim(),
-      centerBack: Number(adhoc.centerBack) || 0,
-      fullbackDefense: Number(adhoc.fullbackDefense) || 0,
-      attackingMid: Number(adhoc.attackingMid) || 0,
-      defensiveMid: Number(adhoc.defensiveMid) || 0,
-      striker: Number(adhoc.striker) || 0,
-      seed: Number(adhoc.seed) || 0,
+      pos1: adhoc.pos1 || "",
+      val1: Number(adhoc.val1) || 0,
+      rank1: Number(adhoc.rank1) || 0,
+      pos2: adhoc.pos2 || "",
+      val2: Number(adhoc.val2) || 0,
+      rank2: Number(adhoc.rank2) || 0,
       stamina: Number(adhoc.stamina) || 0,
     };
     setAttendees([...attendees, player]);
     setAdhoc({
       name: "",
-      centerBack: 5, fullbackDefense: 5, attackingMid: 5, defensiveMid: 5, striker: 5,
-      seed: 5, stamina: 5,
+      pos1: "Attacking Mid", val1: 5, rank1: 3,
+      pos2: "", val2: 0, rank2: 0,
+      stamina: 5,
     });
     setAdhocOpen(false);
     toast.success(`Added ${player.name}`);
@@ -334,7 +335,7 @@ export default function AttendanceTab({ players, attendees, setAttendees }) {
                         <span className="text-white flex-1 truncate text-sm">{p.name}</span>
                         <PositionBadge position={bestPosition(p)} />
                         <span className="text-[10px] uppercase tracking-widest text-[#A3A3A3]">
-                          seed <b className="text-white">{Number(p.seed || 0)}</b>
+                          val <b className="text-white">{Number(p.val1 || 0)}</b>
                         </span>
                       </li>
                     );
@@ -362,7 +363,7 @@ export default function AttendanceTab({ players, attendees, setAttendees }) {
         {adhocOpen && (
           <div className="mt-6 p-6 rounded-lg bg-black/60 border border-white/10" data-testid="adhoc-form">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              <div className="col-span-2 md:col-span-2">
+              <div className="col-span-2 md:col-span-4">
                 <div className="vt-label mb-1">Name</div>
                 <input
                   className="vt-input"
@@ -372,36 +373,81 @@ export default function AttendanceTab({ players, attendees, setAttendees }) {
                   data-testid="adhoc-name-input"
                 />
               </div>
-              {POSITIONS_META.map((pos) => (
-                <div key={pos.key}>
-                  <div className="vt-label mb-1">{pos.short}</div>
-                  <input
-                    type="number"
-                    min="0"
-                    max="10"
-                    className="vt-input"
-                    value={adhoc[pos.key]}
-                    onChange={(e) => setAdhoc({ ...adhoc, [pos.key]: e.target.value })}
-                    data-testid={`adhoc-${pos.key}-input`}
-                  />
-                </div>
-              ))}
-              <div>
-                <div className="vt-label mb-1">Seed</div>
-                <input
-                  type="number"
-                  min="0"
+
+              <div className="col-span-2">
+                <div className="vt-label mb-1">1st Position Choice</div>
+                <select
                   className="vt-input"
-                  value={adhoc.seed}
-                  onChange={(e) => setAdhoc({ ...adhoc, seed: e.target.value })}
-                  data-testid="adhoc-seed-input"
+                  value={adhoc.pos1}
+                  onChange={(e) => setAdhoc({ ...adhoc, pos1: e.target.value })}
+                  data-testid="adhoc-pos1-input"
+                >
+                  <option value="">(none)</option>
+                  {POSITIONS_META.map((pos) => (
+                    <option key={pos.key} value={pos.label}>{pos.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <div className="vt-label mb-1">Value 1</div>
+                <input
+                  type="number" min="0" max="10"
+                  className="vt-input"
+                  value={adhoc.val1}
+                  onChange={(e) => setAdhoc({ ...adhoc, val1: e.target.value })}
+                  data-testid="adhoc-val1-input"
                 />
               </div>
               <div>
+                <div className="vt-label mb-1">Rank 1</div>
+                <input
+                  type="number" min="0"
+                  className="vt-input"
+                  value={adhoc.rank1}
+                  onChange={(e) => setAdhoc({ ...adhoc, rank1: e.target.value })}
+                  data-testid="adhoc-rank1-input"
+                />
+              </div>
+
+              <div className="col-span-2">
+                <div className="vt-label mb-1">2nd Position Choice</div>
+                <select
+                  className="vt-input"
+                  value={adhoc.pos2}
+                  onChange={(e) => setAdhoc({ ...adhoc, pos2: e.target.value })}
+                  data-testid="adhoc-pos2-input"
+                >
+                  <option value="">(none)</option>
+                  {POSITIONS_META.map((pos) => (
+                    <option key={pos.key} value={pos.label}>{pos.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <div className="vt-label mb-1">Value 2</div>
+                <input
+                  type="number" min="0" max="10"
+                  className="vt-input"
+                  value={adhoc.val2}
+                  onChange={(e) => setAdhoc({ ...adhoc, val2: e.target.value })}
+                  data-testid="adhoc-val2-input"
+                />
+              </div>
+              <div>
+                <div className="vt-label mb-1">Rank 2</div>
+                <input
+                  type="number" min="0"
+                  className="vt-input"
+                  value={adhoc.rank2}
+                  onChange={(e) => setAdhoc({ ...adhoc, rank2: e.target.value })}
+                  data-testid="adhoc-rank2-input"
+                />
+              </div>
+
+              <div>
                 <div className="vt-label mb-1">Stamina</div>
                 <input
-                  type="number"
-                  min="0"
+                  type="number" min="0"
                   className="vt-input"
                   value={adhoc.stamina}
                   onChange={(e) => setAdhoc({ ...adhoc, stamina: e.target.value })}

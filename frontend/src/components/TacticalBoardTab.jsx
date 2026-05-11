@@ -6,18 +6,12 @@ import { Link } from "react-router-dom";
 import { toPng } from "html-to-image";
 import { PositionBadge, bestPosition } from "./DatabaseTab";
 
-const POSITION_FIELD = {
-  "Center Back": "centerBack",
-  "Fullback Defense": "fullbackDefense",
-  "Defensive Mid": "defensiveMid",
-  "Attacking Mid": "attackingMid",
-  "Striker": "striker",
-};
-
 function compositeSkill(p, pos) {
-  const posName = pos || p.assignedPosition || bestPosition(p);
-  const field = POSITION_FIELD[posName] || "centerBack";
-  return Number(p[field] || 0) + Number(p.seed || 0) + Number(p.stamina || 0);
+  const posName = pos || p.assignedPosition || p.pos1 || "";
+  let val = 0;
+  if (posName && posName === p.pos1) val = Number(p.val1 || 0);
+  else if (posName && posName === p.pos2) val = Number(p.val2 || 0);
+  return val + Number(p.stamina || 0);
 }
 
 const accentColors = ["#CCFF00", "#14F195", "#FF3B30", "#8B5CF6", "#22D3EE", "#F472B6"];

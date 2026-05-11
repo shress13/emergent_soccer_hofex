@@ -4,7 +4,6 @@ from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import json
-import base64
 import logging
 import tempfile
 import re
@@ -15,6 +14,11 @@ import uuid
 from datetime import datetime, timezone
 
 from emergentintegrations.llm.chat import LlmChat, UserMessage, FileContentWithMimeType
+
+from team_balancer import (
+    POSITIONS_CANONICAL,
+    generate_balanced_teams,
+)
 
 
 ROOT_DIR = Path(__file__).parent
@@ -32,43 +36,26 @@ api_router = APIRouter(prefix="/api")
 
 
 # ---------- MODELS ----------
-POSITIONS_CANONICAL = [
-    "Center Back",
-    "Fullback Defense",
-    "Defensive Mid",
-    "Attacking Mid",
-    "Striker",
-]
-# Map canonical position name -> Player field key
-POSITION_FIELD = {
-    "Center Back": "centerBack",
-    "Fullback Defense": "fullbackDefense",
-    "Defensive Mid": "defensiveMid",
-    "Attacking Mid": "attackingMid",
-    "Striker": "striker",
-}
-
-
 class Player(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     name: str
-    centerBack: float = 0
-    fullbackDefense: float = 0
-    attackingMid: float = 0
-    defensiveMid: float = 0
-    striker: float = 0
-    seed: float = 0
+    pos1: str = ""
+    val1: float = 0
+    rank1: float = 0
+    pos2: str = ""
+    val2: float = 0
+    rank2: float = 0
     stamina: float = 0
 
 
-class PlayerImport(BaseModel):
+class PlayerInput(BaseModel):
     name: str
-    centerBack: Optional[float] = 0
-    fullbackDefense: Optional[float] = 0
-    attackingMid: Optional[float] = 0
-    defensiveMid: Optional[float] = 0
-    striker: Optional[float] = 0
-    seed: Optional[float] = 0
+    pos1: Optional[str] = ""
+    val1: Optional[float] = 0
+    rank1: Optional[float] = 0
+    pos2: Optional[str] = ""
+    val2: Optional[float] = 0
+    rank2: Optional[float] = 0
     stamina: Optional[float] = 0
 
 
@@ -107,8 +94,6 @@ POSITION_ALIASES = {
     "amf": "Attacking Mid",
     "am": "Attacking Mid",
     "cam": "Attacking Mid",
-    "mid": "Attacking Mid",
-    "midfielder": "Attacking Mid",
     "striker": "Striker",
     "forward": "Striker",
     "st": "Striker",
@@ -116,46 +101,62 @@ POSITION_ALIASES = {
     "fw": "Striker",
 }
 
-# Map raw column names → canonical Player field key
-RATING_KEY_ALIASES = {
-    "centerback": "centerBack",
-    "center back": "centerBack",
-    "centreback": "centerBack",
-    "centre back": "centerBack",
-    "central defense": "centerBack",
-    "central defence": "centerBack",
-    "cb": "centerBack",
-    "cd": "centerBack",
-    "fullbackdefense": "fullbackDefense",
-    "fullback defense": "fullbackDefense",
-    "fullback defence": "fullbackDefense",
-    "fullback": "fullbackDefense",
-    "wing defense": "fullbackDefense",
-    "wing defence": "fullbackDefense",
-    "wb": "fullbackDefense",
-    "fb": "fullbackDefense",
-    "wd": "fullbackDefense",
-    "defensivemid": "defensiveMid",
-    "defensive mid": "defensiveMid",
-    "defensive midfielder": "defensiveMid",
-    "dmf": "defensiveMid",
-    "dm": "defensiveMid",
-    "attackingmid": "attackingMid",
-    "attacking mid": "attackingMid",
-    "attacking midfielder": "attackingMid",
-    "amf": "attackingMid",
-    "am": "attackingMid",
-    "cam": "attackingMid",
-    "striker": "striker",
-    "forward": "striker",
-    "st": "striker",
-    "str": "striker",
-    "seed": "seed",
-    "seeding": "seed",
-    "rating": "seed",
+
+# Map input column name (lower-cased, whitespace-collapsed) -> Player field key.
+# Supports the new schema with first/second position choice/value/rank.
+COLUMN_ALIASES = {
+    "name": "name",
+    "player": "name",
+    "player name": "name",
+
+    "1st position choice": "pos1",
+    "first position choice": "pos1",
+    "1st choice": "pos1",
+    "first choice": "pos1",
+    "primary position": "pos1",
+    "position 1": "pos1",
+    "pos1": "pos1",
+    "pos 1": "pos1",
+
+    "1st position value": "val1",
+    "first position value": "val1",
+    "1st value": "val1",
+    "first value": "val1",
+    "value 1": "val1",
+    "val1": "val1",
+
+    "1st position rank": "rank1",
+    "first position rank": "rank1",
+    "1st rank": "rank1",
+    "first rank": "rank1",
+    "rank 1": "rank1",
+    "rank1": "rank1",
+
+    "2nd position choice": "pos2",
+    "second position choice": "pos2",
+    "2nd choice": "pos2",
+    "second choice": "pos2",
+    "secondary position": "pos2",
+    "position 2": "pos2",
+    "pos2": "pos2",
+    "pos 2": "pos2",
+
+    "2nd position value": "val2",
+    "second position value": "val2",
+    "2nd value": "val2",
+    "second value": "val2",
+    "value 2": "val2",
+    "val2": "val2",
+
+    "2nd position rank": "rank2",
+    "second position rank": "rank2",
+    "2nd rank": "rank2",
+    "second rank": "rank2",
+    "rank 2": "rank2",
+    "rank2": "rank2",
+
     "stamina": "stamina",
     "endurance": "stamina",
-    "name": "name",
 }
 
 
@@ -176,48 +177,40 @@ def _normalize_position(raw) -> str:
     if not raw:
         return ""
     key = re.sub(r"\s+", " ", str(raw).strip().lower())
-    return POSITION_ALIASES.get(key, str(raw).strip())
+    val = POSITION_ALIASES.get(key)
+    if val:
+        return val
+    # If the raw value is already a canonical name (case-insensitive match), keep it.
+    for canon in POSITIONS_CANONICAL:
+        if canon.lower() == key:
+            return canon
+    return ""
 
 
 def _normalize_player(item: dict) -> dict:
-    """Build a Player-shaped dict from arbitrary input keys (case-insensitive,
-    aliased: CenterBack, CB, Center Back -> centerBack, etc.)."""
+    """Build a Player-shaped dict from arbitrary input keys for the new schema."""
     out = {
         "name": "",
-        "centerBack": 0.0,
-        "fullbackDefense": 0.0,
-        "attackingMid": 0.0,
-        "defensiveMid": 0.0,
-        "striker": 0.0,
-        "seed": 0.0,
+        "pos1": "",
+        "val1": 0.0,
+        "rank1": 0.0,
+        "pos2": "",
+        "val2": 0.0,
+        "rank2": 0.0,
         "stamina": 0.0,
     }
     for k, v in item.items():
         key = re.sub(r"\s+", " ", str(k).strip().lower())
-        target = RATING_KEY_ALIASES.get(key)
+        target = COLUMN_ALIASES.get(key)
         if not target:
             continue
         if target == "name":
             out["name"] = (v if isinstance(v, str) else str(v or "")).strip()
+        elif target in ("pos1", "pos2"):
+            out[target] = _normalize_position(v)
         else:
             out[target] = _num(v)
-    # Legacy fallback: if seed missing but we have all-zero ratings + a 'seeding' column
     return out
-
-
-def best_position(p: dict) -> str:
-    """Return the canonical position name where the player rates highest."""
-    return max(POSITIONS_CANONICAL, key=lambda pos: p.get(POSITION_FIELD[pos], 0))
-
-
-def composite_skill(p: dict, pos: Optional[str] = None) -> float:
-    """Composite skill for balancing = (rating at assigned/best position) + seed + stamina."""
-    pos_name = pos or best_position(p)
-    return (
-        float(p.get(POSITION_FIELD[pos_name], 0) or 0)
-        + float(p.get("seed", 0) or 0)
-        + float(p.get("stamina", 0) or 0)
-    )
 
 
 # ---------- PLAYER ENDPOINTS ----------
@@ -234,7 +227,6 @@ async def import_players(file: UploadFile = File(...)):
         if not isinstance(data, list):
             raise HTTPException(status_code=400, detail="JSON must be a list of players")
 
-        # Clear existing players then insert new
         await db.players.delete_many({})
         players = []
         for item in data:
@@ -262,15 +254,15 @@ async def list_players():
 
 
 @api_router.post("/players", response_model=Player)
-async def add_player(p: PlayerImport):
+async def add_player(p: PlayerInput):
     player = Player(
         name=p.name.strip(),
-        centerBack=p.centerBack or 0,
-        fullbackDefense=p.fullbackDefense or 0,
-        attackingMid=p.attackingMid or 0,
-        defensiveMid=p.defensiveMid or 0,
-        striker=p.striker or 0,
-        seed=p.seed or 0,
+        pos1=_normalize_position(p.pos1 or ""),
+        val1=p.val1 or 0,
+        rank1=p.rank1 or 0,
+        pos2=_normalize_position(p.pos2 or ""),
+        val2=p.val2 or 0,
+        rank2=p.rank2 or 0,
         stamina=p.stamina or 0,
     )
     doc = player.model_dump()
@@ -345,17 +337,14 @@ async def extract_names(files: List[UploadFile] = File(...)):
             if isinstance(parsed, list):
                 names = [str(n).strip() for n in parsed if str(n).strip()]
         except Exception:
-            # fallback: split lines
             names = [ln.strip(" -•\t\"',") for ln in text.splitlines() if ln.strip()]
 
-        # Normalize 'you (Name)' patterns → just the Name inside parens
         def clean(n: str) -> str:
             m = re.match(r"^\s*you\s*\(\s*(.+?)\s*\)\s*$", n, flags=re.IGNORECASE)
             return m.group(1).strip() if m else n.strip()
 
         names = [clean(n) for n in names if clean(n)]
 
-        # dedupe case-insensitive
         seen = set()
         dedup = []
         for n in names:
@@ -371,7 +360,6 @@ async def extract_names(files: List[UploadFile] = File(...)):
             except Exception:
                 pass
 
-    # Match against DB: match on first name; if multiple candidates, disambiguate by last name
     db_players = await db.players.find({}, {"_id": 0}).to_list(1000)
 
     def last_name(full: str) -> str:
@@ -389,7 +377,6 @@ async def extract_names(files: List[UploadFile] = File(...)):
         if len(candidates) == 1:
             chosen = candidates[0]
         elif len(candidates) > 1:
-            # disambiguate by last-name exact match first, then prefix match
             if ext_last:
                 exact = [c for c in candidates if last_name(c["name"]) == ext_last]
                 if exact:
@@ -398,7 +385,6 @@ async def extract_names(files: List[UploadFile] = File(...)):
                     prefix = [c for c in candidates if last_name(c["name"]).startswith(ext_last)]
                     if prefix:
                         chosen = prefix[0]
-            # if still ambiguous, skip (don't auto-pick to avoid wrong match)
         if chosen:
             matched.append({"extracted": extracted, "player": chosen})
             taken_ids.add(chosen["id"])
@@ -413,227 +399,12 @@ async def extract_names(files: List[UploadFile] = File(...)):
 
 
 # ---------- TEAM GENERATION ----------
-def _slot_template(team_size: int) -> dict:
-    """Per-team formation slots. Baseline 7-a-side:
-    1 Center Back + 2 Fullback Defense + 2 Defensive Mid + 1 Attacking Mid + 1 Striker.
-    If team_size > 7 add extras in this priority order:
-    first Attacking Mid, then Striker, then Fullback Defense (cycles)."""
-    slots = {
-        "Center Back": 1,
-        "Fullback Defense": 2,
-        "Defensive Mid": 2,
-        "Attacking Mid": 1,
-        "Striker": 1,
-    }
-    extras = team_size - 7
-    toggle = ["Attacking Mid", "Striker", "Fullback Defense"]
-    i = 0
-    while extras > 0:
-        slots[toggle[i % 3]] += 1
-        extras -= 1
-        i += 1
-    return slots
-
-
-def generate_balanced_teams(attendees: List[dict], num_teams: int) -> List[dict]:
-    """Two-pass snake draft.
-    Pass 1: for each formation slot, snake-draft only NATURAL specialists at
-            that position (i.e. players whose best-rated position equals it),
-            ranked by their rating at that position. Snake direction alternates
-            every round to keep both teams fair.
-    Pass 2: fill any leftover slots with the next-best player for that position
-            from the remaining unassigned pool.
-    This prevents a natural Fullback from being pulled into an Attacking Mid
-    slot just because their AMF rating happens to be higher than some other
-    leftover candidate's."""
-    if num_teams < 2:
-        raise HTTPException(status_code=400, detail="num_teams must be at least 2")
-    if len(attendees) < num_teams:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Need at least {num_teams} attendees to form {num_teams} teams.",
-        )
-
-    # Even team sizes (extras distributed to first teams)
-    n = len(attendees)
-    base, extra = divmod(n, num_teams)
-    team_sizes = [base + (1 if i < extra else 0) for i in range(num_teams)]
-
-    teams = []
-    for i in range(num_teams):
-        teams.append({
-            "id": i + 1,
-            "name": f"Team {i + 1}",
-            "members": [],
-            "total_skill": 0.0,
-            "avg_skill": 0.0,
-            "_slots": _slot_template(team_sizes[i]),
-            "_filled": {pos: 0 for pos in POSITIONS_CANONICAL},
-            "_size": team_sizes[i],
-        })
-
-    used: set = set()
-
-    def pick_key(p, pos):
-        return (
-            -float(p.get(POSITION_FIELD[pos], 0) or 0),
-            -float(p.get("seed", 0) or 0),
-            -float(p.get("stamina", 0) or 0),
-        )
-
-    # Pre-bucket players by their natural (best-rated) position
-    natural_buckets = {pos: [] for pos in POSITIONS_CANONICAL}
-    for i, p in enumerate(attendees):
-        natural_buckets[best_position(p)].append(i)
-
-    # Process scarce positions first; FB last (most populated, most flexible)
-    POSITION_ORDER = [
-        "Center Back",
-        "Defensive Mid",
-        "Striker",
-        "Attacking Mid",
-        "Fullback Defense",
-    ]
-
-    def assign(team, idx, pos):
-        player = dict(attendees[idx])
-        player["assignedPosition"] = pos
-        team["members"].append(player)
-        team["_filled"][pos] += 1
-        team["total_skill"] += composite_skill(player, pos)
-        used.add(idx)
-
-    # ---------- PASS 1: naturals only, snake-draft per position ----------
-    direction = 1
-    for pos in POSITION_ORDER:
-        max_rounds = max(t["_slots"].get(pos, 0) for t in teams)
-        for round_idx in range(max_rounds):
-            teams_needing = [
-                t for t in teams
-                if t["_slots"].get(pos, 0) > round_idx
-                and len(t["members"]) < t["_size"]
-            ]
-            if not teams_needing:
-                continue
-            if direction == -1:
-                teams_needing = list(reversed(teams_needing))
-            naturals = sorted(
-                [i for i in natural_buckets[pos] if i not in used],
-                key=lambda i: pick_key(attendees[i], pos),
-            )
-            picks = naturals[: len(teams_needing)]
-            for team, idx in zip(teams_needing, picks):
-                assign(team, idx, pos)
-            direction *= -1
-
-    # ---------- PASS 2A: defenders stay on defense — extra CBs (and any other
-    # unused defender naturals) get placed at Fullback Defense or Defensive
-    # Mid (whichever they rate higher) even if the slot cap is exceeded. ---
-    DEFENDER_BEST = {"Center Back", "Fullback Defense", "Defensive Mid"}
-    unused_defenders = sorted(
-        [
-            i for i in range(len(attendees))
-            if i not in used and best_position(attendees[i]) in DEFENDER_BEST
-        ],
-        key=lambda i: -max(
-            float(attendees[i].get(POSITION_FIELD[pn], 0) or 0)
-            for pn in DEFENDER_BEST
-        ),
-    )
-    for idx in unused_defenders:
-        p = attendees[idx]
-        fb_r = float(p.get("fullbackDefense", 0) or 0)
-        dmf_r = float(p.get("defensiveMid", 0) or 0)
-        pos = "Fullback Defense" if fb_r >= dmf_r else "Defensive Mid"
-        candidates = [t for t in teams if len(t["members"]) < t["_size"]]
-        if not candidates:
-            break
-        target = min(candidates, key=lambda t: (t["total_skill"], len(t["members"])))
-        assign(target, idx, pos)
-
-    # ---------- PASS 2B: greedy bipartite — at each step, pick the (player,
-    # open-slot) pair with the highest fit-adjusted rating. ---------------
-    def fit_bonus(idx, pos):
-        p = attendees[idx]
-        max_rating = max(
-            float(p.get(POSITION_FIELD[pn], 0) or 0) for pn in POSITIONS_CANONICAL
-        )
-        my_rating = float(p.get(POSITION_FIELD[pos], 0) or 0)
-        if max_rating > 0 and my_rating == max_rating:
-            return 0.5  # this position IS one of their best-rated
-        if max_rating > 0 and my_rating >= max_rating - 1:
-            return 0.2  # very close to their best
-        return 0.0
-
-    def pair_key(idx, pos, team):
-        p = attendees[idx]
-        r = float(p.get(POSITION_FIELD[pos], 0) or 0) + fit_bonus(idx, pos)
-        return (
-            r,
-            float(p.get("seed", 0) or 0),
-            float(p.get("stamina", 0) or 0),
-            -team["total_skill"],
-        )
-
-    while True:
-        # Build the list of open slots
-        open_slots: list = []
-        for team in teams:
-            if len(team["members"]) >= team["_size"]:
-                continue
-            for pos in POSITIONS_CANONICAL:
-                remaining = team["_slots"].get(pos, 0) - team["_filled"][pos]
-                for _ in range(max(0, remaining)):
-                    open_slots.append((team, pos))
-        unused_idxs = [i for i in range(len(attendees)) if i not in used]
-        if not open_slots or not unused_idxs:
-            break
-
-        best = None
-        best_key = (-1.0, -1.0, -1.0, float("-inf"))
-        for team, pos in open_slots:
-            for idx in unused_idxs:
-                key = pair_key(idx, pos, team)
-                if key > best_key:
-                    best_key = key
-                    best = (team, pos, idx)
-        if best is None:
-            break
-        team, pos, idx = best
-        assign(team, idx, pos)
-
-    # Any straggler players (only when attendee count > total slots) — assign
-    # to their best position with team-roster room (slot cap relaxed)
-    for idx in [i for i in range(len(attendees)) if i not in used]:
-        player = attendees[idx]
-        candidates = [t for t in teams if len(t["members"]) < t["_size"]] or teams
-        target = min(candidates, key=lambda t: (t["total_skill"], len(t["members"])))
-        best_pos = best_position(player)
-        pc = dict(player)
-        pc["assignedPosition"] = best_pos
-        target["members"].append(pc)
-        target["_filled"][best_pos] = target["_filled"].get(best_pos, 0) + 1
-        target["total_skill"] += composite_skill(pc, best_pos)
-        used.add(idx)
-
-    # Finalize — strip private fields
-    for t in teams:
-        nn = max(len(t["members"]), 1)
-        t["total_skill"] = round(t["total_skill"], 2)
-        t["avg_skill"] = round(t["total_skill"] / nn, 2)
-        for k in ("_slots", "_filled", "_size"):
-            t.pop(k, None)
-    return teams
-
-
 @api_router.post("/teams/generate")
 async def generate_teams(req: GenerateTeamsRequest):
     if req.num_teams < 2:
         raise HTTPException(status_code=400, detail="num_teams must be at least 2")
 
     all_players = await db.players.find({}, {"_id": 0}).to_list(2000)
-    # attendees may include ids not in db (ad-hoc). We only support DB ids here; ad-hoc ids
-    # are passed as full embedded players from the frontend via a separate flow.
     by_id = {p["id"]: p for p in all_players}
     attendees = [by_id[a] for a in req.attendee_ids if a in by_id]
     if len(attendees) != len(req.attendee_ids):
