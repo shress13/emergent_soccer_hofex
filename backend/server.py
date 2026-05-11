@@ -526,11 +526,33 @@ def generate_balanced_teams(attendees: List[dict], num_teams: int) -> List[dict]
                 assign(team, idx, pos)
             direction *= -1
 
-    # ---------- PASS 2: greedy bipartite — at each step, pick the (player,
-    # open-slot) pair with the highest fit-adjusted rating. Players for whom
-    # this position equals their max rating get a fit bonus, so a versatile
-    # defender (e.g. CB=FB=6) wins a tied-rating FB slot over a player whose
-    # FB is just a secondary skill. -------------------------------------
+    # ---------- PASS 2A: defenders stay on defense — extra CBs (and any other
+    # unused defender naturals) get placed at Fullback Defense or Defensive
+    # Mid (whichever they rate higher) even if the slot cap is exceeded. ---
+    DEFENDER_BEST = {"Center Back", "Fullback Defense", "Defensive Mid"}
+    unused_defenders = sorted(
+        [
+            i for i in range(len(attendees))
+            if i not in used and best_position(attendees[i]) in DEFENDER_BEST
+        ],
+        key=lambda i: -max(
+            float(attendees[i].get(POSITION_FIELD[pn], 0) or 0)
+            for pn in DEFENDER_BEST
+        ),
+    )
+    for idx in unused_defenders:
+        p = attendees[idx]
+        fb_r = float(p.get("fullbackDefense", 0) or 0)
+        dmf_r = float(p.get("defensiveMid", 0) or 0)
+        pos = "Fullback Defense" if fb_r >= dmf_r else "Defensive Mid"
+        candidates = [t for t in teams if len(t["members"]) < t["_size"]]
+        if not candidates:
+            break
+        target = min(candidates, key=lambda t: (t["total_skill"], len(t["members"])))
+        assign(target, idx, pos)
+
+    # ---------- PASS 2B: greedy bipartite — at each step, pick the (player,
+    # open-slot) pair with the highest fit-adjusted rating. ---------------
     def fit_bonus(idx, pos):
         p = attendees[idx]
         max_rating = max(
